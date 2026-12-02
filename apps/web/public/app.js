@@ -35,6 +35,18 @@ $('#fetchSchema').onclick=async()=>{
   }catch(error){$('#schemaStatus').textContent=error.message;}
   finally{$('#fetchSchema').disabled=false;}
 };
+const schemaStatus=$('#schemaStatus');
+if(schemaStatus){
+  schemaStatus.insertAdjacentHTML('afterend','<div class="remote-controls"><input id="samplesUrl" type="url" placeholder="https://partner.example.com/claims" aria-label="Public JSON samples URL"><button id="fetchSamples" class="button">Load records ↗</button></div><p id="samplesStatus" class="schema-status" role="status">Only public JSON GET endpoints are supported. No credentials are sent.</p>');
+}
+$('#fetchSamples').onclick=async()=>{
+  const url=$('#samplesUrl').value.trim();
+  if(!url){$('#samplesStatus').textContent='Enter a public JSON URL first.';return;}
+  $('#fetchSamples').disabled=true;$('#samplesStatus').textContent='Fetching and checking records…';
+  try{const response=await api('/workbench/remote-samples',{url});$('#sourceInput').value=JSON.stringify(response.samples,null,2);$('#samplesStatus').textContent=`Loaded ${response.samples.length} record${response.samples.length===1?'':'s'} · ${response.bytes} bytes.`;}
+  catch(error){$('#samplesStatus').textContent=error.message;}
+  finally{$('#fetchSamples').disabled=false;}
+};
 function parseInputs() {
   if (new TextEncoder().encode($('#sourceInput').value+$('#targetInput').value).length>800000) throw new Error('Use at most 800 KB of sample data.');
   let records, target;

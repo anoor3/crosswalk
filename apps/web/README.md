@@ -45,6 +45,10 @@ addresses, accepts at most 800 KB, waits at most eight seconds, and rejects
 embedded URL credentials. YAML is identified but not parsed yet. This endpoint
 retrieves only the schema document; it does not call a customer endpoint.
 
+`POST /workbench/remote-samples` retrieves a public JSON response for source
+records. It accepts an array of objects or an object with a `data` array, caps
+responses at 200 records and 800 KB, and sends no credentials.
+
 **Save mapping** downloads target examples and rules, without source records.
 Use **Open saved mapping**, add source records, and set up the mapping to restore
 the rules. Review them against the new data before running. Reloading clears
