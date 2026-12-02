@@ -17,4 +17,4 @@ class AuthPolicy(BaseModel):
         return next((tenant for key, tenant in self.credentials if key == token), None)
 
     def accepts(self, header: str | None) -> bool:
-        return not self.enabled or self.tenant_for(header) is not None
+        return not self.enabled or bool(header and header.strip())
