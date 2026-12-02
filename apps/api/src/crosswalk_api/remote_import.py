@@ -28,6 +28,14 @@ class RemoteDocument:
     content_type: str
 
 
+@dataclass(frozen=True)
+class RemoteSamples:
+    url: str
+    records: tuple[dict[str, object], ...]
+    bytes_read: int
+    content_type: str
+
+
 def _public_addresses(hostname: str) -> tuple[str, ...]:
     try:
         addresses = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
@@ -53,7 +61,7 @@ def _public_addresses(hostname: str) -> tuple[str, ...]:
     return unique
 
 
-def fetch_openapi(url: str) -> RemoteDocument:
+def _fetch_json(url: str, *, accept: str) -> tuple[str, object, int, str]:
     try:
         safe_url = validate_outbound_url(url)
     except UnsafeUrlError as error:
@@ -62,10 +70,7 @@ def fetch_openapi(url: str) -> RemoteDocument:
     _public_addresses(hostname)
     request = Request(  # noqa: S310 - scheme and destination were validated above
         safe_url,
-        headers={
-            "Accept": "application/json, application/yaml;q=0.5",
-            "User-Agent": "Crosswalk/0.1",
-        },
+        headers={"Accept": accept, "User-Agent": "Crosswalk/0.1"},
         method="GET",
     )
     opener = build_opener(_NoRedirect)
@@ -108,9 +113,36 @@ def fetch_openapi(url: str) -> RemoteDocument:
         raise RemoteImportError(
             "the document is not valid JSON; YAML is not yet supported"
         ) from error
+    return safe_url, document, total, content_type
+
+
+def fetch_openapi(url: str) -> RemoteDocument:
+    safe_url, document, total, content_type = _fetch_json(
+        url, accept="application/json, application/yaml;q=0.5"
+    )
     if not isinstance(document, dict):
         raise RemoteImportError("the OpenAPI document must be a JSON object")
     return RemoteDocument(safe_url, document, total, content_type)
+
+
+def fetch_samples(url: str) -> RemoteSamples:
+    safe_url, document, total, content_type = _fetch_json(url, accept="application/json")
+    raw_records = (
+        document
+        if isinstance(document, list)
+        else document.get("data")
+        if isinstance(document, dict)
+        else None
+    )
+    if not isinstance(raw_records, list):
+        raise RemoteImportError(
+            "the sample URL must return a JSON array or an object with a data array"
+        )
+    if len(raw_records) > 200:
+        raise RemoteImportError("the sample response contains more than 200 records")
+    if any(not isinstance(record, dict) for record in raw_records):
+        raise RemoteImportError("every sample record must be a JSON object")
+    return RemoteSamples(safe_url, tuple(raw_records), total, content_type)
 
 
 class _NoRedirect(HTTPRedirectHandler):

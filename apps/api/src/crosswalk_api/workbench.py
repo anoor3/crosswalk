@@ -9,7 +9,7 @@ from crosswalk_discovery import DiscoveryError, analyze_openapi
 from crosswalk_mapping import canonical_fields, map_fields
 from crosswalk_profiler import profile_fields
 
-from .remote_import import RemoteImportError, fetch_openapi
+from .remote_import import RemoteImportError, fetch_openapi, fetch_samples
 
 router = APIRouter(prefix="/workbench")
 
@@ -23,6 +23,20 @@ class AnalyzeRequest(BaseModel):
 
 class RemoteImportRequest(BaseModel):
     url: str = Field(min_length=1, max_length=2048)
+
+
+@router.post("/remote-samples")
+def remote_samples(request: RemoteImportRequest) -> dict[str, object]:
+    try:
+        samples = fetch_samples(request.url)
+    except RemoteImportError as error:
+        raise HTTPException(422, str(error)) from error
+    return {
+        "url": samples.url,
+        "bytes": samples.bytes_read,
+        "content_type": samples.content_type,
+        "samples": list(samples.records),
+    }
 
 
 @router.post("/remote-openapi")

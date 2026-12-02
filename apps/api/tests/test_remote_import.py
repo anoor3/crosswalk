@@ -1,7 +1,7 @@
 from typing import Any
 
 import pytest
-from crosswalk_api.remote_import import RemoteImportError, fetch_openapi
+from crosswalk_api.remote_import import RemoteImportError, fetch_openapi, fetch_samples
 
 
 def test_private_server_is_blocked_before_a_request() -> None:
@@ -26,6 +26,52 @@ def test_public_hostname_is_resolved_and_fetched(monkeypatch: pytest.MonkeyPatch
     assert result.document["openapi"] == "3.0.0"
     assert result.bytes_read > 0
     assert result.content_type == "application/json"
+
+
+def test_sample_arrays_are_bounded_and_returned(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "crosswalk_api.remote_import._public_addresses", lambda _host: ("93.184.216.34",)
+    )
+
+    class SampleResponse(_Response):
+        def read(self, size: int) -> bytes:
+            del size
+            if hasattr(self, "read_once"):
+                return b""
+            self.read_once = True
+            return b'[{"id":"a"},{"id":"b"}]'
+
+    class SampleOpener(_FakeOpener):
+        def open(self, _request: Any, timeout: int) -> SampleResponse:
+            del timeout
+            return SampleResponse()
+
+    monkeypatch.setattr("crosswalk_api.remote_import.build_opener", lambda _handler: SampleOpener())
+    result = fetch_samples("https://api.example.com/records")
+    assert result.records == ({"id": "a"}, {"id": "b"})
+
+
+def test_samples_reject_scalar_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "crosswalk_api.remote_import._public_addresses", lambda _host: ("93.184.216.34",)
+    )
+
+    class ScalarResponse(_Response):
+        def read(self, size: int) -> bytes:
+            del size
+            if hasattr(self, "read_once"):
+                return b""
+            self.read_once = True
+            return b'[{"id":"a"},"bad"]'
+
+    class ScalarOpener(_FakeOpener):
+        def open(self, _request: Any, timeout: int) -> ScalarResponse:
+            del timeout
+            return ScalarResponse()
+
+    monkeypatch.setattr("crosswalk_api.remote_import.build_opener", lambda _handler: ScalarOpener())
+    with pytest.raises(RemoteImportError, match="every sample record"):
+        fetch_samples("https://api.example.com/records")
 
 
 class _Headers:
