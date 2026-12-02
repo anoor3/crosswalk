@@ -4,6 +4,8 @@ import os
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .auth import AuthPolicy
+
 
 class ApiSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -12,6 +14,7 @@ class ApiSettings(BaseModel):
     version: str = Field(default="development", min_length=1)
     enable_docs: bool = True
     review_database: str | None = None
+    auth: AuthPolicy = AuthPolicy()
 
     @classmethod
     def from_environment(cls) -> ApiSettings:
@@ -19,4 +22,12 @@ class ApiSettings(BaseModel):
             environment=os.getenv("CROSSWALK_ENVIRONMENT", "local"),
             version=os.getenv("CROSSWALK_VERSION", "development"),
             review_database=os.getenv("CROSSWALK_REVIEW_DATABASE"),
+            auth=AuthPolicy(
+                enabled=os.getenv("CROSSWALK_AUTH_REQUIRED", "0").lower() in {"1", "true", "yes"},
+                credentials=tuple(
+                    pair.split("=", 1)
+                    for pair in os.getenv("CROSSWALK_API_KEYS", "").split(",")
+                    if "=" in pair and pair.split("=", 1)[0] and pair.split("=", 1)[1]
+                ),
+            ),
         )

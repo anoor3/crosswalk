@@ -50,6 +50,7 @@ def create_app(
     )
     app.state.review_repository = repository
     app.state.service_context = context or ServiceContext(review_repository=repository)
+    app.state.auth_policy = api_settings.auth
     app.middleware("http")(add_trace_header)
     app.middleware("http")(enforce_request_limit)
 
@@ -59,6 +60,17 @@ def create_app(
     ) -> Response:
         registry.increment("requests.total")
         event_log.record("request.received", {"path": request.url.path})
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def authenticate(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        policy = request.app.state.auth_policy
+        tenant = policy.tenant_for(request.headers.get(policy.header_name))
+        if policy.enabled and tenant is None:
+            return Response("authentication required", status_code=401)
+        request.state.authenticated_tenant = tenant
         return await call_next(request)
 
     app.middleware("http")(add_security_headers)

@@ -57,6 +57,13 @@ def _context(request: Request) -> ServiceContext:
     return cast(ServiceContext, request.app.state.service_context)
 
 
+def _tenant(request: Request, supplied: str) -> str:
+    authenticated = getattr(request.state, "authenticated_tenant", None)
+    if authenticated is not None and authenticated != supplied:
+        raise HTTPException(status_code=403, detail="tenant does not match credentials")
+    return authenticated or supplied
+
+
 @router.get("/ready", response_model=HealthResponse)
 def ready() -> HealthResponse:
     return HealthResponse(status="ok", version="ready")
@@ -81,7 +88,7 @@ def job_status(request: Request, job_id: str) -> JobResponse:
 def list_jobs(
     request: Request, tenant_id: str, limit: int = Query(default=100, ge=1, le=1000)
 ) -> Page[JobResponse]:
-    jobs = _context(request).jobs.snapshot_for_tenant(tenant_id)[:limit]
+    jobs = _context(request).jobs.snapshot_for_tenant(_tenant(request, tenant_id))[:limit]
     return Page(
         items=tuple(
             JobResponse(id=job.id, status=job.status.value.lower(), progress=job.progress)
@@ -98,15 +105,21 @@ def job_state(request: Request, job_id: str) -> JobStatusResponse:
 
 @router.post("/jobs", response_model=JobResponse, status_code=201)
 def create_job(request: CreateJobRequest, http_request: Request) -> JobResponse:
-    job = submit_job(_context(http_request), request.tenant_id, request.kind, datetime.now(UTC))
+    job = submit_job(
+        _context(http_request),
+        _tenant(http_request, request.tenant_id),
+        request.kind,
+        datetime.now(UTC),
+    )
     return JobResponse(id=job.id, status=job.status.value.lower(), progress=job.progress)
 
 
 @router.post("/jobs/{job_id}/cancel", response_model=JobResponse)
 def cancel_job_route(job_id: str, request: CancelJobRequest, http_request: Request) -> JobResponse:
-    job = cancel_job(_context(http_request), request.tenant_id, job_id, datetime.now(UTC))
+    tenant_id = _tenant(http_request, request.tenant_id)
+    job = cancel_job(_context(http_request), tenant_id, job_id, datetime.now(UTC))
     if job is None:
-        current = _context(http_request).jobs.get_for_tenant(request.tenant_id, job_id)
+        current = _context(http_request).jobs.get_for_tenant(tenant_id, job_id)
         return JobResponse(
             id=job_id,
             status=current.status.value.lower() if current else "queued",
@@ -117,7 +130,9 @@ def cancel_job_route(job_id: str, request: CancelJobRequest, http_request: Reque
 
 @router.post("/mappings", response_model=MappingResponse, status_code=201)
 def create_mapping_route(request: CreateMappingRequest, http_request: Request) -> MappingResponse:
-    record = create_mapping(_context(http_request), request.tenant_id, request.mapping)
+    record = create_mapping(
+        _context(http_request), _tenant(http_request, request.tenant_id), request.mapping
+    )
     return MappingResponse(
         id=record.id,
         tenant_id=record.tenant_id,
@@ -128,7 +143,7 @@ def create_mapping_route(request: CreateMappingRequest, http_request: Request) -
 
 @router.get("/mappings", response_model=Page[MappingResponse])
 def list_mapping_route(tenant_id: str, http_request: Request) -> Page[MappingResponse]:
-    records = list_mappings(_context(http_request), tenant_id)
+    records = list_mappings(_context(http_request), _tenant(http_request, tenant_id))
     return Page(
         items=tuple(
             MappingResponse(
@@ -145,7 +160,7 @@ def list_mapping_route(tenant_id: str, http_request: Request) -> Page[MappingRes
 @router.get("/mappings/{record_id}", response_model=MappingResponse)
 def get_mapping_route(record_id: str, tenant_id: str, http_request: Request) -> MappingResponse:
     try:
-        record = _context(http_request).store.get(tenant_id, record_id)
+        record = _context(http_request).store.get(_tenant(http_request, tenant_id), record_id)
     except KeyError as error:
         raise HTTPException(status_code=404, detail="mapping not found") from error
     return MappingResponse(
@@ -163,7 +178,7 @@ def update_mapping_route(
     try:
         record = update_mapping(
             _context(http_request),
-            request.tenant_id,
+            _tenant(http_request, request.tenant_id),
             record_id,
             request.expected_version,
             request.mapping,
@@ -183,7 +198,7 @@ def update_mapping_route(
 @router.delete("/mappings/{record_id}", status_code=204)
 def delete_mapping_route(record_id: str, tenant_id: str, http_request: Request) -> None:
     try:
-        delete_mapping(_context(http_request), tenant_id, record_id)
+        delete_mapping(_context(http_request), _tenant(http_request, tenant_id), record_id)
     except KeyError as error:
         raise HTTPException(status_code=404, detail="mapping not found") from error
 
@@ -192,7 +207,7 @@ def delete_mapping_route(record_id: str, tenant_id: str, http_request: Request) 
 def open_review_route(request: OpenReviewRequest, http_request: Request) -> ReviewResponse:
     try:
         record = _context(http_request).reviews.open(
-            request.tenant_id,
+            _tenant(http_request, request.tenant_id),
             request.review_id,
             MappingCandidate.model_validate(request.candidate),
         )
@@ -204,14 +219,14 @@ def open_review_route(request: OpenReviewRequest, http_request: Request) -> Revi
 @router.get("/reviews/summary", response_model=ReviewSummaryResponse)
 def review_summary_route(tenant_id: str, http_request: Request) -> ReviewSummaryResponse:
     return ReviewSummaryResponse.model_validate(
-        _context(http_request).reviews.summary(tenant_id).model_dump()
+        _context(http_request).reviews.summary(_tenant(http_request, tenant_id)).model_dump()
     )
 
 
 @router.get("/reviews/{review_id}", response_model=ReviewResponse)
 def get_review_route(review_id: str, tenant_id: str, http_request: Request) -> ReviewResponse:
     try:
-        record = _context(http_request).reviews.get(tenant_id, review_id)
+        record = _context(http_request).reviews.get(_tenant(http_request, tenant_id), review_id)
     except ReviewNotFoundError as error:
         raise HTTPException(status_code=404, detail="review not found") from error
     return _review_response(record)
@@ -225,7 +240,7 @@ def list_reviews_route(
     reviewer_id: str | None = None,
     action: ReviewActionType | None = None,
 ) -> Page[ReviewResponse]:
-    records = _context(http_request).reviews.list_all(tenant_id)
+    records = _context(http_request).reviews.list_all(_tenant(http_request, tenant_id))
     if state is not None:
         records = tuple(record for record in records if record.state is state)
     if reviewer_id is not None:
@@ -246,7 +261,9 @@ def review_history_route(
     review_id: str, tenant_id: str, http_request: Request
 ) -> ReviewHistoryResponse:
     try:
-        actions = _context(http_request).reviews.history(tenant_id, review_id)
+        actions = _context(http_request).reviews.history(
+            _tenant(http_request, tenant_id), review_id
+        )
     except ReviewNotFoundError as error:
         raise HTTPException(status_code=404, detail="review not found") from error
     return ReviewHistoryResponse(
@@ -264,7 +281,7 @@ def decide_review_route(
     try:
         action = ReviewActionType(request.action)
         record = _context(http_request).reviews.decide(
-            request.tenant_id,
+            _tenant(http_request, request.tenant_id),
             review_id,
             action=action,
             reviewer_id=request.reviewer_id,
@@ -284,7 +301,9 @@ def review_example_route(
     review_id: str, tenant_id: str, http_request: Request
 ) -> EvaluationExampleResponse:
     try:
-        example = _context(http_request).reviews.evaluation_example(tenant_id, review_id)
+        example = _context(http_request).reviews.evaluation_example(
+            _tenant(http_request, tenant_id), review_id
+        )
     except ReviewNotFoundError as error:
         raise HTTPException(status_code=404, detail="review not found") from error
     if example is None:
