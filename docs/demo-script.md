@@ -9,9 +9,10 @@ engineering conversation). One command, no credentials, nothing hosted.
 .venv/bin/uvicorn crosswalk_api.app:create_app --factory --host 127.0.0.1 --port 8001
 ```
 
-Open <http://127.0.0.1:8001/workspace/>. The console auto-runs the easy example.
+Open <http://127.0.0.1:8001/workspace/>. The interface is a four-view developer
+tool: **Mapping**, **Conversion**, **Enums**, **Schema changes**.
 
-## The story (follow the top nav)
+## The story (follow the top navigation)
 
 ### 1. The problem (10s) — hero
 

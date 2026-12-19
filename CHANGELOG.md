@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Rebuilt the web UI as a single monochrome, developer-tool application — fixed
+  top bar, left sidebar, and four views (Mapping / Conversion / Enums / Schema
+  changes) — replacing the previous marketing-style landing page. Removed all
+  gradients, emoji, hero copy, and the standalone conversion page.
 - Added a **drift & repair** workflow to the console: pick a schema change the
   partner "deployed", see the before/after diff and detected drift events, and
   approve a human-reviewed repair proposal. Backed by a new
