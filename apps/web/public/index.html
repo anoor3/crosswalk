@@ -78,6 +78,15 @@
           <button class="btn primary run-btn" id="runBtn">▶ Run pipeline</button>
         </div>
 
+        <div class="reviewbar" id="reviewbar" hidden>
+          <div class="rev-counts" id="revCounts"></div>
+          <div class="rev-progress">
+            <span id="revProgressLabel">0 of 0 resolved</span>
+            <div class="rev-track"><i id="revProgressFill" style="width:0%"></i></div>
+          </div>
+          <button class="btn primary" id="genBtn" disabled title="Resolve every field first">⚙ Generate adapter</button>
+        </div>
+
         <div class="pipeline" id="pipeline" hidden>
           <div class="stage" data-stage="discover"><span class="ico">01</span> Discover</div>
           <span class="arrow">→</span>
@@ -149,6 +158,16 @@
       </span>
     </footer>
   </main>
+
+  <div class="modal" id="modal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modalTitle">Generated adapter</h3>
+        <button class="modal-close" id="modalClose" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
 
   <script src="/workspace/app.js" defer></script>
 </body>
