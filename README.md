@@ -23,14 +23,25 @@ Discover · Profile · Map · Review · Generate · Test · Monitor · Repair
 
 ## The problem
 
-### Try the current workbench
+### Try the live mapping console
 
 Run `.venv/bin/uvicorn crosswalk_api.app:create_app --factory --host 127.0.0.1 --port 8001`
 and open [the local workbench](http://127.0.0.1:8001/workspace/).
-Choose **Try a claims example**, review the five mappings, and **Run conversion**.
-Inspect input and output side by side, then download converted JSON or a runnable
-Python adapter. You can also provide your own source records and target example,
-edit conversions, and save/reopen mapping files. No OpenAPI upload is needed.
+
+The landing console runs the **real** discovery → profile → map pipeline against three
+mock partner APIs that serve the same claims in increasingly hostile shapes (clean ISO
+fields, abbreviated coded fields, then deeply nested numeric codes). Pick **Easy /
+Medium / Hard** and **Run pipeline** to watch every source field get scored live, with a
+confidence bar, an explicit status (`HIGH_CONFIDENCE`, `REVIEW_REQUIRED`, `CONFLICTING`,
+`UNRESOLVED`), and an expandable breakdown of the weighted name/type/value evidence and
+the alternatives considered. Nothing is hard-coded: on the easy shape a handful of fields
+map confidently, and on the hard shape every field is flagged for a human — the system is
+built to say "I don't know."
+
+A secondary [conversion workbench](http://127.0.0.1:8001/workspace/convert.html) lets you
+paste your own source records and a target example, review and edit each field conversion,
+test the actual output, and download converted JSON or a runnable, credential-free Python
+adapter. No OpenAPI upload is needed.
 
 This is a local conversion tool. It does not connect to live customer APIs or
 provide hosted accounts. The broader lifecycle below describes the project’s
