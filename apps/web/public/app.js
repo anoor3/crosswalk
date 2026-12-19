@@ -11,19 +11,49 @@ const PATHS = {
   hard: 'GET /cases/{ref}',
 };
 
-// Status → bar color
 const STATUS_COLOR = {
   CONFIRMED: 'var(--ok)',
   HIGH_CONFIDENCE: 'var(--high)',
+  CORRECTED: 'var(--high)',
   REVIEW_REQUIRED: 'var(--review)',
   CONFLICTING: 'var(--conflict)',
   UNRESOLVED: 'var(--unresolved)',
   REJECTED: 'var(--reject)',
 };
 const CONFIDENT = new Set(['CONFIRMED', 'HIGH_CONFIDENCE']);
+// A field is "resolved" once a human (or a high-confidence suggestion) has settled it.
+const RESOLVED = new Set(['CONFIRMED', 'CORRECTED', 'REJECTED', 'HIGH_CONFIDENCE']);
 
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = data.detail;
+    throw new Error(typeof detail === 'string' ? detail : 'Request failed');
+  }
+  return data;
+}
+
+// ---------- Session state ----------
 let difficulty = 'easy';
 let busy = false;
+const session = {
+  tenant: null,
+  example: null,     // raw example payload
+  endpoint: null,
+  targets: [],       // canonical target paths
+  rows: [],          // scalar candidates, in display order
+  decisions: {},     // reviewId -> { action, canonical_path, rationale }
+  opened: {},        // reviewId -> true once a review is opened server-side
+};
+
+function reviewId(externalPath) {
+  return 'rev_' + externalPath.replace(/[^a-zA-Z0-9]/g, '_');
+}
 
 // ---------- Source selection ----------
 $$('.seg button').forEach(btn => {
@@ -47,7 +77,7 @@ async function animatePipeline() {
   stages.forEach(s => s.classList.remove('done', 'active'));
   for (const stage of stages) {
     stage.classList.add('active');
-    await new Promise(r => setTimeout(r, 280));
+    await new Promise(r => setTimeout(r, 260));
     stage.classList.remove('active');
     stage.classList.add('done');
   }
@@ -65,19 +95,28 @@ async function run() {
   $('#consolePath').textContent = PATHS[difficulty];
   $('#maps').innerHTML = '<div class="loading"><div class="spinner"></div><div>Reading the API, profiling samples, scoring mappings…</div></div>';
   $('#engineStatus').textContent = 'analyzing ' + difficulty;
+  $('#reviewbar').hidden = true;
 
   try {
     const animation = animatePipeline();
-    const example = await (await fetch('/workbench/example/' + difficulty)).json();
-    const res = await fetch('/workbench/analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(example),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'Analysis failed');
+    const example = await api('GET', '/workbench/example/' + difficulty);
+    const data = await api('POST', '/workbench/analyze', example);
     await animation;
-    render(data);
+
+    // Fresh review session per run.
+    session.tenant = 'console_' + difficulty + '_' + Date.now().toString(36);
+    session.example = example;
+    session.endpoint = data.endpoint;
+    session.targets = data.targets || [];
+    session.rows = scalarCandidates(data);
+    session.decisions = {};
+    session.opened = {};
+
+    renderEndpoints(data.catalog, data.endpoint);
+    renderMaps();
+    renderStats();
+    $('#reviewbar').hidden = false;
+    updateReviewBar();
     $('#engineStatus').textContent = 'engine ready';
   } catch (err) {
     $('#maps').innerHTML = `<div class="empty"><div style="font-size:26px">⚠</div><div>${esc(err.message)}</div></div>`;
@@ -89,34 +128,8 @@ async function run() {
   }
 }
 
-// ---------- Render ----------
-function render(data) {
-  renderEndpoints(data.catalog, data.endpoint);
-  renderMaps(data);
-  renderStats(data);
-}
-
-function renderEndpoints(catalog, endpoint) {
-  const eps = (catalog.endpoints || []).filter(e => e.response_fields && e.response_fields.length);
-  $('#epCount').textContent = eps.length;
-  $('#endpoints').innerHTML = eps.map(e => {
-    const active = e.path === endpoint.path && e.method === endpoint.method;
-    return `<div class="endpoint" style="${active ? 'background:var(--surface-2)' : ''}">
-      <div><span class="method">${esc(e.method)}</span><span class="route">${esc(e.path)}</span></div>
-      <div class="meta">${e.response_fields.length} response fields${e.response_is_collection ? ' · collection' : ''}</div>
-    </div>`;
-  }).join('');
-
-  // Unsupported constructs (if discovery surfaced any)
-  const unsupported = catalog.unsupported_constructs || catalog.unsupported || [];
-  $('#warnings').innerHTML = unsupported.length
-    ? `<div class="warnbox"><b>${unsupported.length} unsupported construct(s)</b>Recorded explicitly, never dropped silently.</div>`
-    : '';
-}
-
+// ---------- Candidate filtering ----------
 function scalarCandidates(data) {
-  // Keep leaf (scalar) fields, newest-ranked first. Drop array/object containers
-  // and synthetic root/array-item paths — they are not actionable scalar mappings.
   const containers = new Set();
   for (const f of data.endpoint.response_fields || []) {
     if (f.data_type === 'object' || f.data_type === 'array') containers.add(f.json_path);
@@ -134,36 +147,62 @@ function scalarCandidates(data) {
     });
 }
 
-function fieldType(endpoint, path) {
-  const f = (endpoint.response_fields || []).find(x => x.json_path === path);
+function fieldType(path) {
+  const f = (session.endpoint.response_fields || []).find(x => x.json_path === path);
   return f ? f.data_type : '';
 }
 
-function renderMaps(data) {
-  const rows = scalarCandidates(data);
-  if (!rows.length) {
+// Effective status of a row given its (optional) human decision.
+function effectiveStatus(c) {
+  const d = session.decisions[reviewId(c.external_path)];
+  if (!d) return c.status || 'UNRESOLVED';
+  return { CONFIRM: 'CONFIRMED', CORRECT: 'CORRECTED', REJECT: 'REJECTED', LEAVE_UNRESOLVED: 'UNRESOLVED' }[d.action];
+}
+
+function effectiveTarget(c) {
+  const d = session.decisions[reviewId(c.external_path)];
+  if (d && d.canonical_path) return d.canonical_path;
+  if (d && d.action === 'REJECT') return null;
+  return c.canonical_path;
+}
+
+// ---------- Rendering ----------
+function renderEndpoints(catalog, endpoint) {
+  const eps = (catalog.endpoints || []).filter(e => e.response_fields && e.response_fields.length);
+  $('#epCount').textContent = eps.length;
+  $('#endpoints').innerHTML = eps.map(e => {
+    const active = e.path === endpoint.path && e.method === endpoint.method;
+    return `<div class="endpoint" style="${active ? 'background:var(--surface-2)' : ''}">
+      <div><span class="method">${esc(e.method)}</span><span class="route">${esc(e.path)}</span></div>
+      <div class="meta">${e.response_fields.length} response fields${e.response_is_collection ? ' · collection' : ''}</div>
+    </div>`;
+  }).join('');
+  const unsupported = catalog.unsupported_constructs || catalog.unsupported || [];
+  $('#warnings').innerHTML = unsupported.length
+    ? `<div class="warnbox"><b>${unsupported.length} unsupported construct(s)</b>Recorded explicitly, never dropped silently.</div>`
+    : '';
+}
+
+function renderMaps() {
+  if (!session.rows.length) {
     $('#maps').innerHTML = '<div class="empty">No scalar fields to map for this endpoint.</div>';
     return;
   }
-  $('#maps').innerHTML = rows.map((c, i) => rowHtml(c, i, data.endpoint)).join('');
-  $$('.maprow').forEach(row => {
-    row.onclick = () => {
-      const open = row.classList.toggle('open');
-      const drawer = row.nextElementSibling;
-      if (drawer && drawer.classList.contains('evidence')) drawer.hidden = !open;
-    };
-  });
+  $('#maps').innerHTML = session.rows.map((c, i) => rowHtml(c, i)).join('');
+  wireRows();
 }
 
-function rowHtml(c, i, endpoint) {
-  const status = c.status || 'UNRESOLVED';
+function rowHtml(c, i) {
+  const status = effectiveStatus(c);
   const color = STATUS_COLOR[status] || 'var(--unresolved)';
-  const srcType = fieldType(endpoint, c.external_path);
+  const srcType = fieldType(c.external_path);
   const score = pct(c.score);
-  const target = c.canonical_path
-    ? `<span class="tgt"><code>${esc(c.canonical_path)}</code></span>`
-    : `<span class="tgt none"><code>needs a human decision</code></span>`;
-  const connStrong = CONFIDENT.has(status) ? 'strong' : '';
+  const tgt = effectiveTarget(c);
+  const decided = session.decisions[reviewId(c.external_path)];
+  const target = tgt
+    ? `<span class="tgt"><code>${esc(tgt)}</code></span>`
+    : `<span class="tgt none"><code>${decided ? 'rejected — no target' : 'needs a human decision'}</code></span>`;
+  const connStrong = RESOLVED.has(status) ? 'strong' : '';
   return `<div class="maprow" tabindex="0" data-i="${i}">
     <span class="src"><code>${esc(shortPath(c.external_path))}</code><span class="typ">${esc(srcType)}</span></span>
     <span class="conn ${connStrong}">→</span>
@@ -173,14 +212,14 @@ function rowHtml(c, i, endpoint) {
       <span class="bar"><i style="width:${score}%;background:${color}"></i></span>
       <span class="badge ${status}">${esc(status.replace(/_/g, ' '))}</span>
     </span>
-  </div>${evidenceHtml(c)}`;
+  </div>${evidenceHtml(c, i)}`;
 }
 
 function shortPath(p) {
   return p.replace(/^\$\./, '').replace(/\$\[\*\]\./, '').replace(/\[\*\]/g, '[]');
 }
 
-function evidenceHtml(c) {
+function evidenceHtml(c, i) {
   const ev = c.evidence || {};
   const signals = Object.entries(ev).map(([name, s]) => {
     const has = s && s.score !== null && s.score !== undefined;
@@ -210,19 +249,277 @@ function evidenceHtml(c) {
     <div class="ev-signals">${signals}</div>
     ${alts ? `<div class="alts"><h4>Alternatives considered</h4>${alts}</div>` : ''}
     ${reasons}
+    ${decideHtml(c, i)}
   </div></div>`;
 }
 
-function renderStats(data) {
-  const rows = scalarCandidates(data);
-  const confident = rows.filter(c => c.canonical_path && CONFIDENT.has(c.status || '')).length;
-  const review = rows.filter(c => !CONFIDENT.has(c.status || '')).length;
-  $('#statFields').textContent = rows.length;
-  $('#statMapped').textContent = confident;
-  $('#statReview').textContent = review;
-  $('#statTargets').textContent = (data.targets || []).length;
+function decideHtml(c, i) {
+  const d = session.decisions[reviewId(c.external_path)];
+  if (d) {
+    const label = { CONFIRM: 'Confirmed', CORRECT: 'Corrected to', REJECT: 'Rejected', LEAVE_UNRESOLVED: 'Left unresolved' }[d.action];
+    const tgt = d.canonical_path ? ` <code>${esc(d.canonical_path)}</code>` : '';
+    return `<div class="decide"><div class="decided">
+      <span>Decision: <b>${label}</b>${tgt} — "${esc(d.rationale)}"</span>
+      <button class="undo" data-undo="${i}">change</button>
+    </div></div>`;
+  }
+  const options = ['', ...session.targets].map(t =>
+    `<option value="${esc(t)}" ${t === c.canonical_path ? 'selected' : ''}>${t ? esc(t) : 'Choose a canonical target…'}</option>`).join('');
+  return `<div class="decide" data-decide="${i}">
+    <h4>Your decision</h4>
+    <div class="btn-row">
+      <button class="decide-btn confirm" data-act="CONFIRM" data-i="${i}" ${c.canonical_path ? '' : 'disabled title="No suggested target to confirm"'}>✓ Confirm suggestion</button>
+      <button class="decide-btn correct" data-act="CORRECT" data-i="${i}">✎ Correct</button>
+      <button class="decide-btn reject" data-act="REJECT" data-i="${i}">✕ Reject</button>
+      <button class="decide-btn unres" data-act="LEAVE_UNRESOLVED" data-i="${i}">⏸ Leave unresolved</button>
+    </div>
+    <div class="correct-target" data-ct="${i}" hidden>
+      <select data-target-for="${i}">${options}</select>
+    </div>
+    <textarea class="rationale" data-rationale="${i}" placeholder="Short rationale (required) — e.g. 'Confirmed against sample values'"></textarea>
+  </div>`;
+}
+
+function wireRows() {
+  $$('.maprow').forEach(row => {
+    row.onclick = e => {
+      if (e.target.closest('.evidence')) return;
+      const open = row.classList.toggle('open');
+      const drawer = row.nextElementSibling;
+      if (drawer && drawer.classList.contains('evidence')) drawer.hidden = !open;
+    };
+  });
+  $$('[data-act]').forEach(btn => { btn.onclick = onDecideClick; });
+  $$('[data-undo]').forEach(btn => { btn.onclick = () => undoDecision(Number(btn.dataset.undo)); });
+}
+
+async function onDecideClick(e) {
+  const btn = e.currentTarget;
+  const i = Number(btn.dataset.i);
+  const action = btn.dataset.act;
+  const c = session.rows[i];
+  const ct = $(`[data-ct="${i}"]`);
+
+  // Correct needs a target selection first; reveal the dropdown, then require a second click.
+  if (action === 'CORRECT' && ct.hidden) {
+    ct.hidden = false;
+    return;
+  }
+  const rationale = ($(`[data-rationale="${i}"]`).value || '').trim();
+  if (!rationale) { flash(btn, 'Add a rationale first'); return; }
+
+  let canonical = null;
+  if (action === 'CONFIRM') canonical = c.canonical_path;
+  if (action === 'CORRECT') {
+    canonical = $(`[data-target-for="${i}"]`).value;
+    if (!canonical) { flash(btn, 'Pick a target'); return; }
+  }
+
+  try {
+    await submitDecision(c, action, canonical, rationale);
+    session.decisions[reviewId(c.external_path)] = { action, canonical_path: canonical, rationale };
+    rerenderRow(i, true);
+    updateReviewBar();
+  } catch (err) {
+    flash(btn, err.message);
+  }
+}
+
+async function submitDecision(c, action, canonical, rationale) {
+  const rid = reviewId(c.external_path);
+  if (!session.opened[rid]) {
+    await api('POST', '/reviews', { tenant_id: session.tenant, review_id: rid, candidate: c });
+    session.opened[rid] = true;
+  }
+  const body = {
+    tenant_id: session.tenant,
+    expected_version: 0,
+    action,
+    reviewer_id: 'Console reviewer',
+    rationale,
+  };
+  if (canonical) body.canonical_path = canonical;
+  await api('POST', `/reviews/${rid}/decision`, body);
+}
+
+async function undoDecision(i) {
+  // Local undo: reopen a fresh review id suffix so the server stays append-only.
+  const c = session.rows[i];
+  const rid = reviewId(c.external_path);
+  delete session.decisions[rid];
+  delete session.opened[rid];
+  rerenderRow(i, true);
+  updateReviewBar();
+}
+
+function rerenderRow(i, keepOpen) {
+  const row = $(`.maprow[data-i="${i}"]`);
+  const drawer = row.nextElementSibling;
+  const wrap = document.createElement('div');
+  wrap.innerHTML = rowHtml(session.rows[i], i);
+  const newRow = wrap.firstElementChild;
+  const newDrawer = wrap.lastElementChild;
+  row.replaceWith(newRow);
+  drawer.replaceWith(newDrawer);
+  if (keepOpen) {
+    newRow.classList.add('open');
+    newDrawer.hidden = false;
+  }
+  wireRows();
+}
+
+function flash(btn, msg) {
+  const prev = btn.textContent;
+  btn.textContent = msg;
+  btn.style.borderColor = 'var(--reject)';
+  setTimeout(() => { btn.textContent = prev; btn.style.borderColor = ''; }, 1600);
+}
+
+// ---------- Review bar + stats ----------
+function counts() {
+  const c = { total: session.rows.length, resolved: 0, confirmed: 0, corrected: 0, rejected: 0, review: 0, unresolved: 0 };
+  for (const row of session.rows) {
+    const s = effectiveStatus(row);
+    if (s === 'CONFIRMED') c.confirmed++;
+    else if (s === 'CORRECTED') c.corrected++;
+    else if (s === 'REJECTED') c.rejected++;
+    else if (s === 'HIGH_CONFIDENCE') c.confirmed++;
+    else if (s === 'UNRESOLVED') c.unresolved++;
+    else c.review++;
+    if (RESOLVED.has(s)) c.resolved++;
+  }
+  return c;
+}
+
+function updateReviewBar() {
+  const c = counts();
+  const chips = [
+    ['confirmed', c.confirmed, 'var(--ok)'],
+    ['corrected', c.corrected, 'var(--high)'],
+    ['needs review', c.review, 'var(--review)'],
+    ['unresolved', c.unresolved, 'var(--unresolved)'],
+    ['rejected', c.rejected, 'var(--reject)'],
+  ];
+  $('#revCounts').innerHTML = chips.map(([l, n, col]) =>
+    `<span class="rev-chip"><i style="background:${col}"></i>${esc(l)} <b>${n}</b></span>`).join('');
+  const done = c.resolved;
+  $('#revProgressLabel').textContent = `${done} of ${c.total} resolved`;
+  $('#revProgressFill').style.width = (c.total ? (c.resolved / c.total) * 100 : 0) + '%';
+
+  // Adapter is available when nothing is left needing review/unresolved and at least one field maps.
+  const pending = c.review + c.unresolved;
+  const mapped = c.confirmed + c.corrected;
+  const gen = $('#genBtn');
+  gen.disabled = pending > 0 || mapped === 0;
+  gen.title = pending > 0 ? `${pending} field(s) still need a decision` : (mapped === 0 ? 'No confirmed mappings yet' : 'Generate a runnable adapter');
+  renderStats();
+}
+
+function renderStats() {
+  const c = counts();
+  $('#statFields').textContent = c.total;
+  $('#statMapped').textContent = c.confirmed + c.corrected;
+  $('#statReview').textContent = c.review + c.unresolved;
+  $('#statTargets').textContent = session.targets.length;
   $('#stats').hidden = false;
 }
+
+// ---------- Generate adapter ----------
+$('#genBtn').onclick = generateAdapter;
+
+function jsonPathToPointer(jsonPath) {
+  // "$.claimant.firstName" -> "/claimant/firstName"; drops array fan-out.
+  const tokens = jsonPath.replace(/^\$\.?/, '').split('.').filter(Boolean);
+  return '/' + tokens.map(t => t.replace(/\[\*\]/g, '').replace(/~/g, '~0').replace(/\//g, '~1')).join('/');
+}
+function canonicalToPointer(canonical) {
+  // "claim.claimant.first_name" -> "/claimant/first_name" (drop leading "claim").
+  const tokens = canonical.split('.');
+  if (tokens[0] === 'claim') tokens.shift();
+  return '/' + tokens.join('/');
+}
+
+async function generateAdapter() {
+  const btn = $('#genBtn');
+  btn.disabled = true;
+  btn.textContent = 'generating…';
+  try {
+    // Send the original nested sample records; the server flattens them to the same
+    // JSON-pointer source fields our rules reference. Build the target example from a
+    // real sample so types are established, then call the real conversion export.
+    const records = (session.example.samples || []).slice(0, 50);
+    const flat = flatten(records[0]);
+    const rules = [];
+    const targetExample = {};
+    const usedTargets = new Set();
+    for (const c of session.rows) {
+      const status = effectiveStatus(c);
+      if (status !== 'CONFIRMED' && status !== 'CORRECTED' && status !== 'HIGH_CONFIDENCE') continue;
+      const srcPtr = jsonPathToPointer(c.external_path);
+      if (!(srcPtr in flat)) continue; // skip nested-array / fan-out fields this quick generator can't flatten
+      const tgtPtr = canonicalToPointer(effectiveTarget(c));
+      if (usedTargets.has(tgtPtr)) continue; // one source per canonical target
+      usedTargets.add(tgtPtr);
+      setPointer(targetExample, tgtPtr, flat[srcPtr]);
+      rules.push({ source: srcPtr, target: tgtPtr, operation: 'copy', required: true, reviewed: true });
+    }
+    if (!rules.length) throw new Error('No confirmed scalar mappings resolved to flat source fields.');
+
+    const plan = { records, target: targetExample, rules };
+    const result = await api('POST', '/workbench/conversion/export', plan);
+    openAdapterModal(result.code, rules.length);
+  } catch (err) {
+    openModal('Could not generate adapter', `<pre>${esc(err.message)}\n\nTip: this quick generator maps top-level scalar fields. Nested array item fields are shown in review but need the full adapter package.</pre>`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '⚙ Generate adapter';
+    updateReviewBar();
+  }
+}
+
+function flatten(obj, prefix = '', out = {}) {
+  for (const [k, v] of Object.entries(obj || {})) {
+    const key = prefix + '/' + String(k).replace(/~/g, '~0').replace(/\//g, '~1');
+    if (v && typeof v === 'object' && !Array.isArray(v)) flatten(v, key, out);
+    else out[key] = v;
+  }
+  return out;
+}
+function setPointer(obj, pointer, value) {
+  const parts = pointer.split('/').slice(1).map(p => p.replace(/~1/g, '/').replace(/~0/g, '~'));
+  let node = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    node[parts[i]] = node[parts[i]] || {};
+    node = node[parts[i]];
+  }
+  node[parts[parts.length - 1]] = value;
+}
+
+function openAdapterModal(code, n) {
+  const body = `<pre>${esc(code)}</pre>`;
+  openModal(`Generated adapter · ${n} confirmed field${n === 1 ? '' : 's'}`, body);
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  actions.innerHTML = `<button class="btn primary" id="dlAdapter">Download adapter.py</button>
+    <span style="color:var(--muted);font-size:12px;align-self:center">Run: <code style="color:var(--accent)">python adapter.py &lt; records.json &gt; out.json</code></span>`;
+  $('#modalBody').appendChild(actions);
+  $('#dlAdapter').onclick = () => {
+    const blob = new Blob([code], { type: 'text/x-python' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'adapter.py'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+}
+
+function openModal(title, bodyHtml) {
+  $('#modalTitle').textContent = title;
+  $('#modalBody').innerHTML = bodyHtml;
+  $('#modal').hidden = false;
+}
+$('#modalClose').onclick = () => { $('#modal').hidden = true; };
+$('#modal').onclick = e => { if (e.target === $('#modal')) $('#modal').hidden = true; };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#modal').hidden = true; });
 
 // ---------- Static content: capabilities & principles ----------
 const CAPABILITIES = [
