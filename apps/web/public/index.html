@@ -67,6 +67,12 @@
         <div class="console-bar">
           <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
           <span class="path">crosswalk ∙ <b id="consolePath">GET /claims/{claim_number}</b></span>
+          <div class="project-chip" id="projectChip">
+            <span class="pc-label">Project</span>
+            <select id="projectSelect" aria-label="Active project"></select>
+            <button class="pc-new" id="newProject" title="New project">＋</button>
+            <span class="pc-saved" id="projectSaved"></span>
+          </div>
         </div>
 
         <div class="sourcebar">
@@ -86,6 +92,7 @@
             <div class="rev-track"><i id="revProgressFill" style="width:0%"></i></div>
           </div>
           <button class="btn primary" id="genBtn" disabled title="Resolve every field first">⚙ Generate adapter</button>
+          <button class="btn" id="saveBtn" disabled title="Confirm at least one field to save">💾 Save to project</button>
         </div>
 
         <div class="pipeline" id="pipeline" hidden>
