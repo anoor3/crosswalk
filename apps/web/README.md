@@ -30,6 +30,28 @@ field is scored live. Each row carries:
 - an expandable drawer with the weighted name / description / type / value-profile
   evidence, the alternatives considered, and the reason a human must decide.
 
+### Review and generate
+
+The drawer also carries the decision controls. For any field you can **Confirm**
+the suggestion, **Correct** it to a different canonical target, **Reject** it, or
+**Leave unresolved** — each with a short rationale. Every decision is recorded
+through the real tenant-scoped `/reviews` API (open + optimistic-versioned
+decision), and the review bar updates live: counts per state and a "resolved of
+total" progress track.
+
+Once no field is left needing review, **Generate adapter** builds a conversion
+plan from the confirmed and corrected mappings and calls the real
+`/workbench/conversion/export` endpoint. The result is a standalone, credential-free
+`adapter.py` you can download and run:
+
+```sh
+python adapter.py < records.json > converted.json
+```
+
+The generated adapter genuinely transforms partner records into the canonical
+shape; the quick console generator covers top-level scalar fields, while nested
+array-item fields are shown in review and handled by the full adapter package.
+
 Nothing is hard-coded. The numbers come from `/workbench/example/{difficulty}`
 (the mock fixtures) and `/workbench/analyze`, which run the same deterministic
 profiler and mapping engine used throughout the project. The honest result is the
