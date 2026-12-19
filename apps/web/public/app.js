@@ -115,9 +115,18 @@ function renderEndpoints(catalog, endpoint) {
 }
 
 function scalarCandidates(data) {
-  // Keep leaf (scalar) fields that have a proposed target, newest-ranked first.
+  // Keep leaf (scalar) fields, newest-ranked first. Drop array/object containers
+  // and synthetic root/array-item paths — they are not actionable scalar mappings.
+  const containers = new Set();
+  for (const f of data.endpoint.response_fields || []) {
+    if (f.data_type === 'object' || f.data_type === 'array') containers.add(f.json_path);
+  }
   return data.candidates
-    .filter(c => !c.external_path.endsWith('[*]') && c.external_path !== '$')
+    .filter(c => {
+      if (c.external_path === '$' || c.external_path.endsWith('[*]')) return false;
+      if (containers.has(c.external_path)) return false;
+      return true;
+    })
     .sort((a, b) => {
       const ar = a.canonical_path ? 0 : 1;
       const br = b.canonical_path ? 0 : 1;
