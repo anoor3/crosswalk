@@ -318,6 +318,134 @@ main { max-width: 1320px; margin: 0 auto; padding: 0 28px 80px; }
 .seg button:hover:not(.active) { color: var(--ink); background: rgba(255,255,255,0.03); }
 .sourcebar .run-btn { margin-left: auto; }
 
+/* ---------- Review bar ---------- */
+.reviewbar {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.rev-counts { display: flex; gap: 8px; flex-wrap: wrap; }
+.rev-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--line-bright);
+  border-radius: 20px;
+  padding: 4px 10px;
+}
+.rev-chip b { color: var(--ink); font-family: var(--mono); }
+.rev-chip i { width: 7px; height: 7px; border-radius: 2px; }
+.rev-progress { display: flex; align-items: center; gap: 10px; margin-left: auto; font-size: 12px; color: var(--muted); }
+.rev-track { width: 140px; height: 6px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
+.rev-track > i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--cyan)); transition: width 0.3s; }
+
+/* ---------- Decision controls ---------- */
+.decide {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.decide h4 { margin: 0 0 12px; }
+.decide .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.decide-btn {
+  border: 1px solid var(--line-bright);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  transition: border-color 0.12s, background 0.12s;
+}
+.decide-btn:hover:not(:disabled) { background: var(--surface-3); }
+.decide-btn.confirm:hover { border-color: var(--ok); color: var(--ok); }
+.decide-btn.correct:hover { border-color: var(--high); color: var(--high); }
+.decide-btn.reject:hover { border-color: var(--reject); color: var(--reject); }
+.decide-btn.unres:hover { border-color: var(--unresolved); color: var(--unresolved); }
+.decide .correct-target { margin: 8px 0 12px; }
+.decide .correct-target select {
+  width: 100%;
+  background: var(--bg-grid);
+  border: 1px solid var(--line-bright);
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.decide .rationale {
+  width: 100%;
+  background: var(--bg-grid);
+  border: 1px solid var(--line-bright);
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: var(--ink);
+  font-size: 12px;
+  resize: vertical;
+  min-height: 42px;
+}
+.decide .decided {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.decide .decided b { color: var(--ink); }
+.decide .undo { color: var(--accent); background: none; border: 0; font-size: 12px; text-decoration: underline; padding: 0; }
+
+/* ---------- Modal ---------- */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(5, 7, 10, 0.7);
+  backdrop-filter: blur(4px);
+}
+.modal-card {
+  width: min(880px, 100%);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-bright);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.8);
+  overflow: hidden;
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-grid);
+}
+.modal-head h3 { margin: 0; font-size: 15px; }
+.modal-close { background: none; border: 0; color: var(--muted); font-size: 16px; }
+.modal-close:hover { color: var(--ink); }
+.modal-body { overflow: auto; padding: 0; }
+.modal-body pre {
+  margin: 0;
+  padding: 20px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ink);
+  white-space: pre;
+  overflow-x: auto;
+}
+.modal-actions { display: flex; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--line); background: var(--bg-grid); }
+
 /* ---------- Pipeline progress ---------- */
 .pipeline {
   display: flex;
