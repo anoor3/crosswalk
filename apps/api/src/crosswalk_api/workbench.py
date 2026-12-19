@@ -83,13 +83,32 @@ def analyze(request: AnalyzeRequest) -> dict[str, object]:
         ) from error
 
 
-@router.get("/example")
-def example() -> dict[str, object]:
+_EXAMPLE_PATHS = {
+    "easy": "/claims/{claim_number}",
+    "medium": "/losses/{loss_no}",
+    "hard": "/cases/{ref}",
+}
+
+
+def _load_example(difficulty: str) -> dict[str, object]:
     import json
 
     root = Path(__file__).resolve().parents[4]
     return {
-        "spec": json.loads((root / "fixtures/schemas/easy/openapi.json").read_text()),
-        "samples": json.loads((root / "fixtures/payloads/easy/claims.json").read_text()),
-        "path": "/claims/{claim_number}",
+        "difficulty": difficulty,
+        "spec": json.loads((root / f"fixtures/schemas/{difficulty}/openapi.json").read_text()),
+        "samples": json.loads((root / f"fixtures/payloads/{difficulty}/claims.json").read_text()),
+        "path": _EXAMPLE_PATHS[difficulty],
     }
+
+
+@router.get("/example")
+def example() -> dict[str, object]:
+    return _load_example("easy")
+
+
+@router.get("/example/{difficulty}")
+def example_by_difficulty(difficulty: str) -> dict[str, object]:
+    if difficulty not in _EXAMPLE_PATHS:
+        raise HTTPException(404, "Unknown example difficulty.")
+    return _load_example(difficulty)
