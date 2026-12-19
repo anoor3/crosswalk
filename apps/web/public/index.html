@@ -16,6 +16,7 @@
     </div>
     <nav class="topnav" aria-label="Sections">
       <a href="#demo">Live demo</a>
+      <a href="#drift">Drift &amp; repair</a>
       <a href="#capabilities">Capabilities</a>
       <a href="#principles">Principles</a>
     </nav>
@@ -128,6 +129,37 @@
         <div class="stat"><div class="n ok" id="statMapped">—</div><div class="l">confidently mapped</div></div>
         <div class="stat"><div class="n review" id="statReview">—</div><div class="l">flagged for a human</div></div>
         <div class="stat"><div class="n" id="statTargets">—</div><div class="l">canonical targets</div></div>
+      </div>
+    </section>
+
+    <!-- Drift & repair -->
+    <section class="section" id="drift">
+      <div class="section-head">
+        <div class="kicker">Runs &middot; drift &middot; repair</div>
+        <h2>The integration survives the customer changing their API.</h2>
+        <p>
+          Shipping the adapter is not the end. Customers rename fields, swap a string for a
+          numeric code, or drop a field entirely — and a naive adapter fails silently. Crosswalk
+          fingerprints the schema, detects exactly what changed, and proposes a regression-safe
+          repair that a human approves. Pick a change the partner "deployed overnight."
+        </p>
+      </div>
+
+      <div class="drift-scenarios" id="driftScenarios"></div>
+
+      <div class="drift-result" id="driftResult" hidden>
+        <div class="drift-diff">
+          <div class="diff-col">
+            <div class="diff-title before">Before &middot; your known schema</div>
+            <div id="diffBefore"></div>
+          </div>
+          <div class="diff-col">
+            <div class="diff-title after">After &middot; partner's new response</div>
+            <div id="diffAfter"></div>
+          </div>
+        </div>
+        <div class="drift-events" id="driftEvents"></div>
+        <div class="drift-proposals" id="driftProposals"></div>
       </div>
     </section>
 
