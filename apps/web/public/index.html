@@ -3,225 +3,298 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Crosswalk — Map any partner API to your canonical model</title>
-  <meta name="description" content="Crosswalk reads an unfamiliar API, profiles its real data, and proposes evidence-backed field mappings onto your internal model — surfacing uncertainty instead of hiding it.">
+  <title>Crosswalk</title>
   <link rel="stylesheet" href="/workspace/style.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="glyph" aria-hidden="true">⤫</span>
-      Crosswalk
-      <span class="tag">local</span>
-    </div>
-    <nav class="topnav" aria-label="Sections">
-      <a href="#demo">Live demo</a>
-      <a href="#enums">Enums</a>
-      <a href="#drift">Drift &amp; repair</a>
-      <a href="#capabilities">Capabilities</a>
-      <a href="#principles">Principles</a>
-    </nav>
-    <div class="status">
-      <span class="dot" aria-hidden="true"></span>
-      <span id="engineStatus">engine ready</span>
-    </div>
-    <a class="ghost-link" href="/workspace/convert.html">Conversion workbench →</a>
-  </header>
-
-  <main>
-    <!-- Hero -->
-    <section class="hero">
-      <span class="eyebrow">Forward-deployed integration tooling</span>
-      <h1>Connect an unfamiliar API to your <span class="grad">canonical model</span> — with the evidence on screen.</h1>
-      <p class="lead">
-        Every enterprise customer returns the same business concepts under different names, shapes,
-        codes, and date formats. Crosswalk reads the API, profiles its real values, and proposes how
-        each field maps onto your internal model — showing confidence and evidence for every guess,
-        and flagging what a human must decide.
-      </p>
-      <div class="hero-actions">
-        <a class="btn primary" href="#demo">Run the live mapping engine ↓</a>
-        <a class="btn ghost" href="#principles">How it stays honest</a>
+  <div class="app">
+    <!-- Top bar -->
+    <header class="topbar">
+      <div class="logo"><span class="slashes">///</span> crosswalk</div>
+      <nav class="topnav" id="topnav">
+        <button data-view="mapping" class="active">Mapping</button>
+        <button data-view="conversion">Conversion</button>
+        <button data-view="enums">Enums</button>
+        <button data-view="schema">Schema changes</button>
+      </nav>
+      <div class="right">
+        <span class="engine"><span class="dot"></span><span id="engineStatus">Engine ready</span></span>
+        <a href="/docs" target="_blank" rel="noopener">API reference ↗</a>
       </div>
-      <div class="pillrow">
-        <span class="pill"><span class="num" id="pillTests">1061</span>&nbsp;<b>tests</b> passing</span>
-        <span class="pill"><span class="num">26</span>&nbsp;<b>packages</b>, dependency-light</span>
-        <span class="pill"><b>deterministic</b> discovery &middot; profiling &middot; mapping</span>
-        <span class="pill"><b>zero</b> credentials in generated code</span>
-      </div>
-    </section>
+    </header>
 
-    <!-- Live demo -->
-    <section class="section" id="demo">
-      <div class="section-head">
-        <div class="kicker">Live mapping engine</div>
-        <h2>Watch the same claim arrive in three shapes — and get mapped anyway.</h2>
-        <p>
-          Three mock partner APIs serve the identical claims data in increasingly hostile shapes:
-          clean ISO fields, abbreviated coded fields, then deeply nested numeric codes. Pick one and
-          run the real discovery → profile → map pipeline. Nothing is hard-coded; every row is scored
-          live from the field names, declared types, and observed values.
-        </p>
-      </div>
+    <!-- Body: sidebar + content -->
+    <div class="body">
+      <aside class="sidebar">
+        <div class="scroll">
+          <div class="side-group">
+            <div class="side-label">Project</div>
+            <select class="proj-select" id="projectSelect"></select>
+            <div class="proj-sub" id="projectSub">Demo project</div>
+          </div>
 
-      <div class="console">
-        <div class="console-bar">
-          <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span class="path">crosswalk ∙ <b id="consolePath">GET /claims/{claim_number}</b></span>
-          <div class="project-chip" id="projectChip">
-            <span class="pc-label">Project</span>
-            <select id="projectSelect" aria-label="Active project"></select>
-            <button class="pc-new" id="newProject" title="New project">＋</button>
-            <span class="pc-saved" id="projectSaved"></span>
+          <div class="side-group"><div class="side-label">Partner API</div></div>
+          <div id="partnerList">
+            <button class="side-item active" data-diff="easy"><span class="marker">◈</span><span class="name">Clean fields</span><span class="tag">EASY</span></button>
+            <button class="side-item" data-diff="medium"><span class="marker">◈</span><span class="name">Abbreviated</span><span class="tag">MED</span></button>
+            <button class="side-item" data-diff="hard"><span class="marker">◈</span><span class="name">Nested codes</span><span class="tag">HARD</span></button>
+          </div>
+
+          <div class="side-group"><div class="side-label">Endpoints</div></div>
+          <div id="endpointList"></div>
+
+          <div class="side-group"><div class="side-label">Schema</div></div>
+          <div id="schemaList"></div>
+        </div>
+        <div class="side-foot">
+          <button class="btn" id="newProject" style="width:100%">+ New project</button>
+          <div class="legal">Mock partner data only.</div>
+        </div>
+      </aside>
+
+      <!-- ===================== MAPPING VIEW ===================== -->
+      <section class="content view active" id="view-mapping">
+        <div class="page-head">
+          <div>
+            <h1>Field mapping</h1>
+            <div class="crumb" id="mapCrumb">GET /claims/{claim_number} / Acme Insurance</div>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="saveBtn" disabled>Save to project</button>
+            <button class="btn solid" id="runBtn">Run pipeline</button>
           </div>
         </div>
 
-        <div class="sourcebar">
-          <span class="label">Partner API</span>
-          <div class="seg" role="tablist" aria-label="Difficulty">
-            <button data-diff="easy" class="active" role="tab" aria-selected="true">Easy <small>ISO fields</small></button>
-            <button data-diff="medium" role="tab" aria-selected="false">Medium <small>coded + abbrev</small></button>
-            <button data-diff="hard" role="tab" aria-selected="false">Hard <small>nested + numeric</small></button>
+        <div class="toolbar">
+          <span>Results</span>
+          <b id="resolvedLabel">0 of 0 resolved</b>
+          <span class="progress-line"><span class="progress-track"><i id="progFill" style="width:0%"></i></span></span>
+          <span class="spacer"></span>
+          <span id="needReviewLabel">0 fields need review</span>
+          <button class="btn" id="genBtn" disabled>Generate adapter</button>
+        </div>
+
+        <div class="pipeline" id="pipeline">
+          <span class="stage" data-stage="discover"><span class="ck">○</span> Discover</span><span class="sep">›</span>
+          <span class="stage" data-stage="profile"><span class="ck">○</span> Profile</span><span class="sep">›</span>
+          <span class="stage" data-stage="map"><span class="ck">○</span> Map</span><span class="sep">›</span>
+          <span class="stage" data-stage="review"><span class="ck">○</span> Review</span><span class="sep">›</span>
+          <span class="stage" data-stage="export"><span class="ck">○</span> Export</span>
+        </div>
+
+        <div class="work with-inspector">
+          <div class="col-main">
+            <div class="subtabs">
+              <button class="subtab active" data-tab="all">All fields <b id="cntAll">0</b></button>
+              <button class="subtab" data-tab="review">Needs review <b id="cntReview">0</b></button>
+              <button class="subtab" data-tab="resolved">Resolved <b id="cntResolved">0</b></button>
+              <input class="filter" id="fieldFilter" placeholder="Filter fields">
+            </div>
+            <div class="col-scroll">
+              <table class="data-table" id="mapTable">
+                <thead><tr><th>Source field</th><th>Canonical field</th><th style="width:90px">Score</th><th style="width:200px">Status</th></tr></thead>
+                <tbody id="mapRows"></tbody>
+              </table>
+              <div class="table-foot"><span id="showingLabel">Showing 0 fields</span></div>
+              <div class="logs">
+                <div class="logs-head">Run output <span class="meta" id="runState">—</span></div>
+                <div class="logs-body" id="runLog"></div>
+              </div>
+            </div>
           </div>
-          <button class="btn primary run-btn" id="runBtn">▶ Run pipeline</button>
-        </div>
 
-        <div class="reviewbar" id="reviewbar" hidden>
-          <div class="rev-counts" id="revCounts"></div>
-          <div class="rev-progress">
-            <span id="revProgressLabel">0 of 0 resolved</span>
-            <div class="rev-track"><i id="revProgressFill" style="width:0%"></i></div>
-          </div>
-          <button class="btn primary" id="genBtn" disabled title="Resolve every field first">⚙ Generate adapter</button>
-          <button class="btn" id="saveBtn" disabled title="Confirm at least one field to save">💾 Save to project</button>
-        </div>
-
-        <div class="pipeline" id="pipeline" hidden>
-          <div class="stage" data-stage="discover"><span class="ico">01</span> Discover</div>
-          <span class="arrow">→</span>
-          <div class="stage" data-stage="profile"><span class="ico">02</span> Profile</div>
-          <span class="arrow">→</span>
-          <div class="stage" data-stage="map"><span class="ico">03</span> Map</div>
-          <span class="arrow">→</span>
-          <div class="stage" data-stage="review"><span class="ico">04</span> Flag for review</div>
-        </div>
-
-        <div class="console-body">
-          <aside class="console-left">
-            <div class="panel-title">Discovered <span class="count" id="epCount">—</span></div>
-            <div id="endpoints"></div>
-            <div id="warnings"></div>
+          <aside class="inspector" id="inspector">
+            <div class="insp-head">Field inspector <button class="x" id="inspClose">✕</button></div>
+            <div id="inspBody">
+              <div class="empty" style="padding:48px 20px">Select a field to inspect its evidence and decide.</div>
+            </div>
           </aside>
-          <div class="console-right">
-            <div class="map-head">
-              <div class="legend">
-                <span><i style="background:var(--ok)"></i> confirmed</span>
-                <span><i style="background:var(--high)"></i> high</span>
-                <span><i style="background:var(--review)"></i> review</span>
-                <span><i style="background:var(--unresolved)"></i> unresolved</span>
+        </div>
+      </section>
+
+      <!-- ===================== CONVERSION VIEW ===================== -->
+      <section class="content view" id="view-conversion">
+        <div class="page-head">
+          <div>
+            <h1>Conversion workbench</h1>
+            <div class="crumb">Claims example / JSON to JSON</div>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="cvOpen">Open saved mapping</button>
+            <input type="file" id="cvProjectFile" accept=".json,application/json" hidden>
+            <button class="btn" id="cvSave">Save mapping</button>
+            <button class="btn solid" id="cvExample">Load example</button>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <span>Input</span>
+          <div class="btn-group">
+            <button class="btn sm" id="cvPaste">Paste JSON</button>
+            <button class="btn sm" id="cvFromFile">From file</button>
+          </div>
+          <input type="file" id="cvSourceFile" accept=".json,application/json" hidden>
+          <span class="spacer"></span>
+          <span>Target types come from the example object.</span>
+          <button class="btn" id="cvSuggest">Suggest mappings</button>
+        </div>
+
+        <div class="conv-grid">
+          <div class="editor-pane">
+            <div class="pane-head">Source records <span class="meta"><span>source.json</span><a id="cvFormatSource">Format JSON</a></span></div>
+            <div class="code-editor">
+              <div class="gutter" id="cvSourceGutter"></div>
+              <textarea id="cvSource" spellcheck="false" placeholder='[{"claim_ref": "CL-1042", "paid_cents": 125050}]'></textarea>
+            </div>
+            <div class="pane-foot"><span>JSON array</span><span>UTF-8</span></div>
+          </div>
+          <div class="editor-pane">
+            <div class="pane-head">Target format <span class="meta"><span>target.json</span><a id="cvFormatTarget">Format JSON</a></span></div>
+            <div class="code-editor">
+              <div class="gutter" id="cvTargetGutter"></div>
+              <textarea id="cvTarget" spellcheck="false" placeholder='{"claim_id": "CL-1042", "paid_amount": 1250.50}'></textarea>
+            </div>
+            <div class="pane-foot"><span>JSON object · target example</span><span>UTF-8</span></div>
+          </div>
+        </div>
+
+        <div class="rules-area">
+          <div class="rules-left">
+            <div class="pane-head">Field rules <span class="meta" id="cvRuleCount">0 target fields</span>
+              <button class="btn sm" id="cvRun" style="margin-left:auto">Run preview</button></div>
+            <div class="col-scroll">
+              <table class="rules-table">
+                <thead><tr><th>Source</th><th>Target</th><th>Transform</th><th>Required</th><th>Review</th></tr></thead>
+                <tbody id="cvRules"></tbody>
+              </table>
+              <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 20px">
+                <span style="color:var(--muted);font-size:12px" id="cvReviewLabel">Review rules before exporting.</span>
+                <span style="color:var(--muted);font-size:11px">Up to 200 records · local processing</span>
               </div>
             </div>
-            <div id="maps">
-              <div class="empty" id="demoEmpty">
-                <div style="font-size:30px">⤫</div>
-                <div><b style="color:var(--ink)">Pick a partner API and run the pipeline.</b><br>
-                The mapping table fills in live with scored, evidence-backed candidates.</div>
-              </div>
+          </div>
+          <div class="editor-pane">
+            <div class="pane-head">Output preview <span class="meta" id="cvOutLabel">Example record</span></div>
+            <div class="code-editor"><div class="gutter" id="cvOutGutter"></div><textarea id="cvOutput" readonly spellcheck="false"></textarea></div>
+            <div class="pane-foot">
+              <span id="cvOutFoot">Validate the conversion to enable exports.</span>
+              <span class="btn-group"><button class="btn sm" id="cvDownload" disabled>Download JSON</button><button class="btn sm" id="cvExport" disabled>Export adapter.py</button></span>
             </div>
           </div>
         </div>
-      </div>
+        <div id="cvNotice" style="display:none"></div>
+      </section>
 
-      <div class="stat-strip" id="stats" hidden>
-        <div class="stat"><div class="n" id="statFields">—</div><div class="l">source fields discovered</div></div>
-        <div class="stat"><div class="n ok" id="statMapped">—</div><div class="l">confidently mapped</div></div>
-        <div class="stat"><div class="n review" id="statReview">—</div><div class="l">flagged for a human</div></div>
-        <div class="stat"><div class="n" id="statTargets">—</div><div class="l">canonical targets</div></div>
-      </div>
-    </section>
-
-    <!-- Enum translation -->
-    <section class="section" id="enums">
-      <div class="section-head">
-        <div class="kicker">Enum translation</div>
-        <h2>Coded values are translated, not guessed — and never silently coerced.</h2>
-        <p>
-          Field mapping tells you <em>where</em> a value goes; it doesn't decode the value itself.
-          The medium partner reports status as <code>OPN / PND / CLS / RPN</code>. Crosswalk's enum
-          engine translates each code to your canonical <code>ClaimStatus</code> with its own
-          confidence and evidence, and leaves anything ambiguous or unseen for a human.
-        </p>
-      </div>
-      <div class="enum-panel" id="enumPanel"></div>
-    </section>
-
-    <!-- Drift & repair -->
-    <section class="section" id="drift">
-      <div class="section-head">
-        <div class="kicker">Runs &middot; drift &middot; repair</div>
-        <h2>The integration survives the customer changing their API.</h2>
-        <p>
-          Shipping the adapter is not the end. Customers rename fields, swap a string for a
-          numeric code, or drop a field entirely — and a naive adapter fails silently. Crosswalk
-          fingerprints the schema, detects exactly what changed, and proposes a regression-safe
-          repair that a human approves. Pick a change the partner "deployed overnight."
-        </p>
-      </div>
-
-      <div class="drift-scenarios" id="driftScenarios"></div>
-
-      <div class="drift-result" id="driftResult" hidden>
-        <div class="drift-diff">
-          <div class="diff-col">
-            <div class="diff-title before">Before &middot; your known schema</div>
-            <div id="diffBefore"></div>
+      <!-- ===================== ENUMS VIEW ===================== -->
+      <section class="content view" id="view-enums">
+        <div class="page-head">
+          <div>
+            <h1>Enum mapping</h1>
+            <div class="crumb">Abbreviated partner API</div>
           </div>
-          <div class="diff-col">
-            <div class="diff-title after">After &middot; partner's new response</div>
-            <div id="diffAfter"></div>
+          <div class="head-actions">
+            <button class="btn solid" id="enumRun">Run translation</button>
           </div>
         </div>
-        <div class="drift-events" id="driftEvents"></div>
-        <div class="drift-proposals" id="driftProposals"></div>
-      </div>
-    </section>
+        <div class="toolbar">
+          <select class="proj-select" style="width:auto;min-width:180px" id="enumType"><option>ClaimStatus</option></select>
+          <span id="enumCount">4 declared values</span>
+          <span class="spacer"></span>
+          <span>Unknown codes are not silently converted.</span>
+        </div>
+        <div class="work with-inspector">
+          <div class="col-main">
+            <div class="col-scroll">
+              <table class="data-table" id="enumTable">
+                <thead><tr><th>Source code</th><th>Meaning</th><th>Canonical value</th><th style="width:90px">Score</th><th style="width:200px">Status</th></tr></thead>
+                <tbody id="enumRows"></tbody>
+              </table>
+              <div class="table-foot"><span id="enumResults">0 results</span></div>
+              <div class="logs">
+                <div class="logs-head">Translation output <span class="meta">Mock API</span></div>
+                <div class="logs-body" id="enumLog"></div>
+              </div>
+            </div>
+          </div>
+          <aside class="inspector">
+            <div class="insp-head">Value inspector</div>
+            <div id="enumInsp"><div class="empty" style="padding:48px 20px">Select a value to inspect.</div></div>
+          </aside>
+        </div>
+      </section>
 
-    <!-- Capabilities -->
-    <section class="section" id="capabilities">
-      <div class="section-head">
-        <div class="kicker">The lifecycle</div>
-        <h2>The mechanical work is automated. The judgment calls reach a human.</h2>
-        <p>Each stage is a small, independently tested package. Deterministic problems use deterministic code; AI is reserved for genuinely ambiguous semantic work.</p>
-      </div>
-      <div class="fegrid" id="fegrid"></div>
-    </section>
-
-    <!-- Principles -->
-    <section class="section" id="principles">
-      <div class="section-head">
-        <div class="kicker">Why it earns trust</div>
-        <h2>Uncertainty is a feature, never a hidden number.</h2>
-      </div>
-      <div class="principles" id="principles-grid"></div>
-    </section>
-
-    <footer>
-      <span>Crosswalk — local, credential-free integration workbench.</span>
-      <span>
-        <a href="/workspace/convert.html">Conversion workbench</a> &middot;
-        <a href="/docs" target="_blank" rel="noopener">API reference</a>
-      </span>
-    </footer>
-  </main>
-
-  <div class="modal" id="modal" hidden>
-    <div class="modal-card">
-      <div class="modal-head">
-        <h3 id="modalTitle">Generated adapter</h3>
-        <button class="modal-close" id="modalClose" aria-label="Close">✕</button>
-      </div>
-      <div class="modal-body" id="modalBody"></div>
+      <!-- ===================== SCHEMA CHANGES VIEW ===================== -->
+      <section class="content view" id="view-schema">
+        <div class="page-head">
+          <div>
+            <h1>Schema changes</h1>
+            <div class="crumb">Acme Insurance / Simulated partner updates</div>
+          </div>
+          <div class="head-actions">
+            <button class="btn solid" id="schemaRun">Simulate selected change</button>
+          </div>
+        </div>
+        <div class="toolbar">
+          <select class="proj-select" style="width:auto;min-width:160px"><option>Claim schema</option></select>
+          <span id="schemaScenarioCount">3 available scenarios</span>
+          <span class="spacer"></span>
+          <span>Local demo</span>
+        </div>
+        <div class="diff-layout">
+          <div class="scenario-list">
+            <div class="sl-head">Change scenarios <span class="n" id="scenN">0</span></div>
+            <div id="scenarioList"></div>
+          </div>
+          <div class="diff-main">
+            <div class="diff-head"><span id="diffTitle">Select a scenario</span><span class="req" id="diffReq"></span></div>
+            <div class="diff-cols">
+              <div class="diff-col">
+                <div class="dc-head">Before <span class="tag">Baseline schema</span></div>
+                <div class="diff-code" id="diffBefore"></div>
+                <div class="dc-foot"><span>JSON schema</span><span>UTF-8</span></div>
+              </div>
+              <div class="diff-col">
+                <div class="dc-head">After <span class="tag">Changed schema</span></div>
+                <div class="diff-code" id="diffAfter"></div>
+                <div class="dc-foot"><span>JSON schema</span><span>UTF-8</span></div>
+              </div>
+            </div>
+            <div class="repair">
+              <div class="r-head">Proposed repair <span class="st" id="repairStatus">Not approved</span></div>
+              <div class="r-body" id="repairBody"><div class="empty">Simulate a change to see the proposed repair.</div></div>
+            </div>
+          </div>
+          <aside class="detail-rail">
+            <div class="insp-section">
+              <div class="sec-label">Selected scenario</div>
+              <h2 class="big" id="scenKind" style="font-family:var(--sans);font-size:20px">—</h2>
+            </div>
+            <div class="insp-section" id="scenDetails"></div>
+            <div class="insp-section">
+              <div class="sec-label">Review checklist</div>
+              <ul class="checklist">
+                <li><span class="box"></span> Check affected mapping</li>
+                <li><span class="box"></span> Validate new schema</li>
+                <li><span class="box"></span> Run regression tests</li>
+                <li><span class="box"></span> Approve or reject</li>
+              </ul>
+            </div>
+            <div class="insp-section">
+              <div class="sec-label">Repair status</div>
+              <div class="status-box" id="repairStatusBox">No changes applied yet.</div>
+            </div>
+          </aside>
+        </div>
+      </section>
     </div>
+
+    <!-- Status bar -->
+    <footer class="statusbar">
+      <span class="dot"></span><span id="sbSession">Local session</span>
+      <span class="sep">·</span>
+      <span id="sbContext">Mock partner: Easy · 15 source fields · 1 schema issue</span>
+      <span class="right">127.0.0.1:8001</span>
+    </footer>
   </div>
 
   <script src="/workspace/app.js" defer></script>
