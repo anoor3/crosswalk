@@ -43,36 +43,9 @@ function showView(name) {
 let difficulty = 'easy';
 let busy = false;
 const session = { tenant: null, example: null, endpoint: null, targets: [], rows: [], decisions: {}, opened: {}, selected: null, tab: 'all' };
-const projects = [];
-let activeProject = null;
 
 function reviewId(p) { return 'rev_' + p.replace(/[^a-zA-Z0-9]/g, '_'); }
 function shortPath(p) { return p.replace(/^\$\./, '').replace(/\$\[\*\]\./, '').replace(/\[\*\]/g, '[]'); }
-
-// =================== PROJECTS ===================
-function newProjectId() { return 'proj_' + Math.random().toString(36).slice(2, 9); }
-function ensureDefaultProject() {
-  if (!projects.length) { const p = { id: newProjectId(), name: 'Acme Insurance' }; projects.push(p); activeProject = p; }
-  renderProjects();
-}
-function renderProjects() {
-  $('#projectSelect').innerHTML = projects.map(p => `<option value="${esc(p.id)}" ${p === activeProject ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
-}
-$('#projectSelect').onchange = e => { activeProject = projects.find(p => p.id === e.target.value) || activeProject; refreshSavedCount(); };
-$('#newProject').onclick = () => {
-  const name = prompt('Name this customer integration:', 'New customer');
-  if (!name) return;
-  const p = { id: newProjectId(), name: name.trim().slice(0, 60) };
-  projects.push(p); activeProject = p; renderProjects(); refreshSavedCount();
-};
-async function refreshSavedCount() {
-  if (!activeProject) return;
-  try {
-    const d = await api('GET', '/mappings?tenant_id=' + encodeURIComponent(activeProject.id));
-    const n = (d.items || []).length;
-    $('#projectSub').textContent = n ? `${n} saved mapping${n === 1 ? '' : 's'}` : 'Demo project';
-  } catch { $('#projectSub').textContent = 'Demo project'; }
-}
 
 // =================== PARTNER API SELECT ===================
 $$('#partnerList .side-item').forEach(btn => {
@@ -80,7 +53,7 @@ $$('#partnerList .side-item').forEach(btn => {
     if (busy) return;
     difficulty = btn.dataset.diff;
     $$('#partnerList .side-item').forEach(b => b.classList.toggle('active', b === btn));
-    $('#mapCrumb').textContent = `${PATHS[difficulty]} / ${activeProject ? activeProject.name : ''}`;
+    $('#mapCrumb').textContent = PATHS[difficulty];
     run();
   };
 });
@@ -93,12 +66,12 @@ async function run() {
   busy = true;
   $('#runBtn').disabled = true; $('#runBtn').textContent = 'Running…';
   $('#engineStatus').textContent = 'Analyzing ' + difficulty;
-  $('#mapCrumb').textContent = `${PATHS[difficulty]} / ${activeProject ? activeProject.name : ''}`;
+  $('#mapCrumb').textContent = PATHS[difficulty];
   setPipeline(['discover', 'profile', 'map']);
   try {
     const example = await api('GET', '/workbench/example/' + difficulty);
     const data = await api('POST', '/workbench/analyze', example);
-    session.tenant = (activeProject ? activeProject.id : 'console') + '_' + difficulty + '_' + Date.now().toString(36);
+    session.tenant = 'local_' + difficulty + '_' + Date.now().toString(36);
     session.example = example; session.endpoint = data.endpoint; session.targets = data.targets || [];
     session.rows = scalarCandidates(data); session.decisions = {}; session.opened = {}; session.selected = null;
     renderSidebarEndpoints(data.catalog, data.endpoint, data.unsupported);
@@ -207,7 +180,6 @@ function updateToolbar() {
   $('#progFill').style.width = (session.rows.length ? (resolved / session.rows.length) * 100 : 0) + '%';
   $('#needReviewLabel').textContent = `${review} field${review === 1 ? '' : 's'} need review`;
   $('#genBtn').disabled = review > 0 || mapped === 0;
-  $('#saveBtn').disabled = mapped === 0;
   updateCounts();
 }
 
@@ -335,19 +307,7 @@ $('#inspBody').addEventListener('click', e => {
   }
 });
 
-// =================== SAVE + GENERATE ===================
-$('#saveBtn').onclick = async () => {
-  if (!activeProject) return;
-  const btn = $('#saveBtn'); btn.disabled = true; btn.textContent = 'Saving…';
-  try {
-    const approved = session.rows.filter(c => CONFIDENT.has(effectiveStatus(c)) && effectiveTarget(c))
-      .map(c => ({ source: c.external_path, target: effectiveTarget(c), status: effectiveStatus(c) }));
-    await api('POST', '/mappings', { tenant_id: activeProject.id, mapping: { source_api: PATHS[difficulty], approved, saved_at: new Date().toISOString() } });
-    await refreshSavedCount();
-    btn.textContent = 'Saved ✓'; setTimeout(() => { btn.textContent = 'Save to project'; updateToolbar(); }, 1500);
-  } catch (err) { btn.textContent = 'Save to project'; updateToolbar(); }
-};
-
+// =================== GENERATE ===================
 $('#genBtn').onclick = async () => {
   const btn = $('#genBtn'); btn.disabled = true; btn.textContent = 'Generating…';
   try {
@@ -626,8 +586,6 @@ function cvNotice(msg) { $('#cvOutFoot').textContent = msg; }
 
 // =================== INIT ===================
 window.addEventListener('load', () => {
-  ensureDefaultProject();
-  refreshSavedCount();
   run();
   loadEnums();
   loadScenarios();
