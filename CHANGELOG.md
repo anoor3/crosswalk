@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Added a **drift & repair** workflow to the console: pick a schema change the
+  partner "deployed", see the before/after diff and detected drift events, and
+  approve a human-reviewed repair proposal. Backed by a new
+  `/workbench/drift` endpoint over the real `crosswalk_drift` / `crosswalk_repair`
+  engines.
+- Added **projects**: name a customer integration and persist its approved
+  mappings server-side through the tenant-scoped `/mappings` store.
+- Added an **enum translation** panel that decodes coded status values
+  (`OPN → OPEN`) via the real enum engine, with confidence and evidence.
+- Added a 90-second demo script at `docs/demo-script.md`.
 - Made the live mapping console interactive end to end: confirm / correct / reject
   / leave-unresolved each field through the real tenant-scoped `/reviews` API, with
   a live review bar (per-state counts and a resolved-of-total progress track).
