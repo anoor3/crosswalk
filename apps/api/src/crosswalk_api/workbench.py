@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from crosswalk_enum_mapping import map_enum_values
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -99,6 +100,34 @@ def _load_example(difficulty: str) -> dict[str, object]:
         "spec": json.loads((root / f"fixtures/schemas/{difficulty}/openapi.json").read_text()),
         "samples": json.loads((root / f"fixtures/payloads/{difficulty}/claims.json").read_text()),
         "path": _EXAMPLE_PATHS[difficulty],
+    }
+
+
+@router.get("/enum-demo")
+def enum_demo() -> dict[str, object]:
+    """Translate the medium API's abbreviated status codes to canonical values.
+
+    This surfaces the real enum-mapping engine. Each external code carries its own
+    status and evidence; ambiguous or unseen values are never silently coerced.
+    """
+    from crosswalk_canonical import ClaimStatus
+
+    external = ["OPN", "PND", "CLS", "RPN"]
+    descriptions = {
+        "OPN": "Open claim",
+        "PND": "Pending review",
+        "CLS": "Closed claim",
+        "RPN": "Reopened claim",
+    }
+    result = map_enum_values(
+        external,
+        [status.value for status in ClaimStatus],
+        external_descriptions=descriptions,
+    )
+    return {
+        "field": "$[*].stateCd",
+        "external_descriptions": descriptions,
+        "result": result.model_dump(mode="json"),
     }
 
 
