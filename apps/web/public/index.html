@@ -16,6 +16,7 @@
     </div>
     <nav class="topnav" aria-label="Sections">
       <a href="#demo">Live demo</a>
+      <a href="#enums">Enums</a>
       <a href="#drift">Drift &amp; repair</a>
       <a href="#capabilities">Capabilities</a>
       <a href="#principles">Principles</a>
@@ -137,6 +138,21 @@
         <div class="stat"><div class="n review" id="statReview">—</div><div class="l">flagged for a human</div></div>
         <div class="stat"><div class="n" id="statTargets">—</div><div class="l">canonical targets</div></div>
       </div>
+    </section>
+
+    <!-- Enum translation -->
+    <section class="section" id="enums">
+      <div class="section-head">
+        <div class="kicker">Enum translation</div>
+        <h2>Coded values are translated, not guessed — and never silently coerced.</h2>
+        <p>
+          Field mapping tells you <em>where</em> a value goes; it doesn't decode the value itself.
+          The medium partner reports status as <code>OPN / PND / CLS / RPN</code>. Crosswalk's enum
+          engine translates each code to your canonical <code>ClaimStatus</code> with its own
+          confidence and evidence, and leaves anything ambiguous or unseen for a human.
+        </p>
+      </div>
+      <div class="enum-panel" id="enumPanel"></div>
     </section>
 
     <!-- Drift & repair -->
