@@ -600,6 +600,33 @@ async function saveToProject() {
   }
 }
 
+// ---------- Enum translation ----------
+async function loadEnumDemo() {
+  try {
+    const data = await api('GET', '/workbench/enum-demo');
+    const descs = data.external_descriptions || {};
+    const rows = (data.result.mappings || []).map(m => {
+      const status = m.status || 'UNKNOWN';
+      const color = STATUS_COLOR[status] || 'var(--unresolved)';
+      const score = pct(m.score);
+      const ev = (m.evidence || []).join(' ');
+      return `<div class="enum-row">
+        <span class="ext"><code>${esc(m.external_value)}</code><small>${esc(descs[m.external_value] || '')}</small></span>
+        <span class="ar">→</span>
+        <span class="can"><code>${m.canonical_value ? esc(m.canonical_value) : '—'}</code><span class="ev">${esc(ev)}</span></span>
+        <span class="escore">
+          <span class="pct">${score}%</span>
+          <span class="bar"><i style="width:${score}%;background:${color}"></i></span>
+          <span class="badge ${status}">${esc(status.replace(/_/g, ' '))}</span>
+        </span>
+      </div>`;
+    }).join('');
+    $('#enumPanel').innerHTML = rows || '<div class="drift-empty">No enum result.</div>';
+  } catch (err) {
+    $('#enumPanel').innerHTML = `<div class="drift-empty">Could not load enum demo: ${esc(err.message)}</div>`;
+  }
+}
+
 // ---------- Drift & repair ----------
 let driftBefore = null;
 let activeScenario = null;
@@ -741,4 +768,4 @@ $('#principles-grid').innerHTML = PRINCIPLES.map(([h, p]) => `
   </div>`).join('');
 
 // Auto-run the easy example on first load so the console is never empty.
-window.addEventListener('load', () => { ensureDefaultProject(); refreshSavedCount(); run(); loadDriftScenarios(); });
+window.addEventListener('load', () => { ensureDefaultProject(); refreshSavedCount(); run(); loadEnumDemo(); loadDriftScenarios(); });
