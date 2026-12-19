@@ -737,6 +737,122 @@ main { max-width: 1320px; margin: 0 auto; padding: 0 28px 80px; }
   border-radius: 20px;
 }
 
+/* ---------- Drift & repair ---------- */
+.drift-scenarios { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 24px; }
+.drift-card {
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 18px;
+  cursor: pointer;
+  transition: border-color 0.12s, transform 0.12s;
+}
+.drift-card:hover { border-color: var(--conflict); transform: translateY(-2px); }
+.drift-card.active { border-color: var(--accent); background: var(--surface-2); }
+.drift-card .dc-tag {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--conflict);
+  margin-bottom: 10px;
+}
+.drift-card h3 { margin: 0 0 8px; font-size: 14px; line-height: 1.35; }
+.drift-card p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+
+.drift-result { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); overflow: hidden; }
+.drift-diff { display: grid; grid-template-columns: 1fr 1fr; }
+.diff-col { border-right: 1px solid var(--line); }
+.diff-col:last-child { border-right: 0; }
+.diff-title {
+  font-size: 11px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  font-weight: 600;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-grid);
+}
+.diff-title.before { color: var(--muted); }
+.diff-title.after { color: var(--accent); }
+.diff-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px;
+  font-family: var(--mono);
+  font-size: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.diff-field:last-child { border-bottom: 0; }
+.diff-field .ft { color: var(--faint); font-size: 10px; margin-left: auto; }
+.diff-field.removed { background: rgba(248,113,113,0.08); }
+.diff-field.removed code { color: var(--reject); text-decoration: line-through; }
+.diff-field.added { background: rgba(74,222,128,0.08); }
+.diff-field.added code { color: var(--ok); }
+.diff-field.changed { background: rgba(251,191,36,0.08); }
+.diff-field.changed code { color: var(--review); }
+.diff-field code { color: var(--ink); }
+
+.drift-events {
+  padding: 14px 18px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--bg-grid);
+}
+.drift-event {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  border: 1px solid var(--line-bright);
+  border-radius: 20px;
+  padding: 5px 12px;
+}
+.drift-event .ek {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+.drift-event.REMOVED_FIELD .ek { color: var(--reject); }
+.drift-event.ADDED_FIELD .ek { color: var(--ok); }
+.drift-event.TYPE_CHANGED .ek { color: var(--review); }
+.drift-event.ENUM_CHANGED .ek { color: var(--violet); }
+.drift-event code { font-family: var(--mono); color: var(--ink); }
+
+.drift-proposals { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+.proposal {
+  border: 1px solid var(--line-bright);
+  border-left: 3px solid var(--conflict);
+  border-radius: 10px;
+  background: var(--bg-grid);
+  padding: 16px 18px;
+}
+.proposal.approved { border-left-color: var(--ok); }
+.proposal .p-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.proposal .p-head h4 { margin: 0; font-size: 13px; }
+.proposal .p-conf { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.proposal .p-explain { font-size: 12.5px; line-height: 1.6; color: var(--muted); margin: 0 0 14px; }
+.proposal .p-fix {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--mono);
+  font-size: 13px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.proposal .p-fix .from { color: var(--reject); text-decoration: line-through; }
+.proposal .p-fix .to { color: var(--ok); }
+.proposal .p-fix .arrow { color: var(--faint); }
+.proposal .p-actions { display: flex; gap: 10px; align-items: center; }
+.proposal .p-approved-msg { color: var(--ok); font-size: 12px; display: inline-flex; align-items: center; gap: 7px; }
+.drift-empty { padding: 18px; color: var(--muted); font-size: 13px; }
+
 /* ---------- Principles ---------- */
 .principles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
 .principle {
