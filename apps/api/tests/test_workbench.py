@@ -34,6 +34,24 @@ def test_example_discovery_can_be_reviewed() -> None:
         assert decision.json()["state"] == "REJECTED"
 
 
+def test_each_difficulty_example_discovers_and_maps() -> None:
+    with TestClient(create_app()) as client:
+        for difficulty in ("easy", "medium", "hard"):
+            example = client.get(f"/workbench/example/{difficulty}").json()
+            assert example["difficulty"] == difficulty
+            result = client.post("/workbench/analyze", json=example)
+            assert result.status_code == 200
+            data = result.json()
+            assert data["candidates"]
+            assert data["profiles"]
+            assert "claim.claim_id" in data["targets"]
+
+
+def test_unknown_difficulty_example_is_not_found() -> None:
+    with TestClient(create_app()) as client:
+        assert client.get("/workbench/example/impossible").status_code == 404
+
+
 def test_unknown_endpoint_and_invalid_document_fail_cleanly() -> None:
     with TestClient(create_app()) as client:
         example = client.get("/workbench/example").json()
