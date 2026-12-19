@@ -3,25 +3,10 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const pct = n => Math.round((n || 0) * 100);
+const fixed2 = n => (Math.round((n || 0) * 100) / 100).toFixed(2);
 
-const PATHS = {
-  easy: 'GET /claims/{claim_number}',
-  medium: 'GET /losses/{loss_no}',
-  hard: 'GET /cases/{ref}',
-};
-
-const STATUS_COLOR = {
-  CONFIRMED: 'var(--ok)',
-  HIGH_CONFIDENCE: 'var(--high)',
-  CORRECTED: 'var(--high)',
-  REVIEW_REQUIRED: 'var(--review)',
-  CONFLICTING: 'var(--conflict)',
-  UNRESOLVED: 'var(--unresolved)',
-  REJECTED: 'var(--reject)',
-};
-const CONFIDENT = new Set(['CONFIRMED', 'HIGH_CONFIDENCE']);
-// A field is "resolved" once a human (or a high-confidence suggestion) has settled it.
+const PATHS = { easy: 'GET /claims/{claim_number}', medium: 'GET /losses/{loss_no}', hard: 'GET /cases/{ref}' };
+const CONFIDENT = new Set(['CONFIRMED', 'HIGH_CONFIDENCE', 'CORRECTED']);
 const RESOLVED = new Set(['CONFIRMED', 'CORRECTED', 'REJECTED', 'HIGH_CONFIDENCE']);
 
 async function api(method, path, body) {
@@ -32,133 +17,131 @@ async function api(method, path, body) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const detail = data.detail;
-    throw new Error(typeof detail === 'string' ? detail : 'Request failed');
+    const d = data.detail;
+    throw new Error(typeof d === 'string' ? d : (Array.isArray(d) ? d.map(e => e.msg).join('; ') : 'Request failed'));
   }
   return data;
 }
 
-// ---------- Session state ----------
-let difficulty = 'easy';
-let busy = false;
-const session = {
-  tenant: null,
-  example: null,     // raw example payload
-  endpoint: null,
-  targets: [],       // canonical target paths
-  rows: [],          // scalar candidates, in display order
-  decisions: {},     // reviewId -> { action, canonical_path, rationale }
-  opened: {},        // reviewId -> true once a review is opened server-side
-};
-
-function reviewId(externalPath) {
-  return 'rev_' + externalPath.replace(/[^a-zA-Z0-9]/g, '_');
+function statusHtml(status) {
+  const label = status.replace(/_/g, ' ').toLowerCase().replace(/^./, c => c.toUpperCase());
+  const cls = CONFIDENT.has(status) ? 'high' : (status === 'CONFLICTING' ? 'conflict' : 'review');
+  const mark = cls === 'high' ? '<span class="ring"></span>' : '<span class="mk">!</span>';
+  return `<span class="status ${cls}">${mark} ${esc(label)}</span>`;
 }
 
-// ---------- Source selection ----------
-$$('.seg button').forEach(btn => {
+// =================== VIEW SWITCHING ===================
+$$('#topnav button').forEach(btn => {
+  btn.onclick = () => showView(btn.dataset.view);
+});
+function showView(name) {
+  $$('#topnav button').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+  $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+}
+
+// =================== SESSION / STATE ===================
+let difficulty = 'easy';
+let busy = false;
+const session = { tenant: null, example: null, endpoint: null, targets: [], rows: [], decisions: {}, opened: {}, selected: null, tab: 'all' };
+const projects = [];
+let activeProject = null;
+
+function reviewId(p) { return 'rev_' + p.replace(/[^a-zA-Z0-9]/g, '_'); }
+function shortPath(p) { return p.replace(/^\$\./, '').replace(/\$\[\*\]\./, '').replace(/\[\*\]/g, '[]'); }
+
+// =================== PROJECTS ===================
+function newProjectId() { return 'proj_' + Math.random().toString(36).slice(2, 9); }
+function ensureDefaultProject() {
+  if (!projects.length) { const p = { id: newProjectId(), name: 'Acme Insurance' }; projects.push(p); activeProject = p; }
+  renderProjects();
+}
+function renderProjects() {
+  $('#projectSelect').innerHTML = projects.map(p => `<option value="${esc(p.id)}" ${p === activeProject ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+}
+$('#projectSelect').onchange = e => { activeProject = projects.find(p => p.id === e.target.value) || activeProject; refreshSavedCount(); };
+$('#newProject').onclick = () => {
+  const name = prompt('Name this customer integration:', 'New customer');
+  if (!name) return;
+  const p = { id: newProjectId(), name: name.trim().slice(0, 60) };
+  projects.push(p); activeProject = p; renderProjects(); refreshSavedCount();
+};
+async function refreshSavedCount() {
+  if (!activeProject) return;
+  try {
+    const d = await api('GET', '/mappings?tenant_id=' + encodeURIComponent(activeProject.id));
+    const n = (d.items || []).length;
+    $('#projectSub').textContent = n ? `${n} saved mapping${n === 1 ? '' : 's'}` : 'Demo project';
+  } catch { $('#projectSub').textContent = 'Demo project'; }
+}
+
+// =================== PARTNER API SELECT ===================
+$$('#partnerList .side-item').forEach(btn => {
   btn.onclick = () => {
     if (busy) return;
     difficulty = btn.dataset.diff;
-    $$('.seg button').forEach(b => {
-      const on = b === btn;
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-selected', String(on));
-    });
-    $('#consolePath').textContent = PATHS[difficulty];
+    $$('#partnerList .side-item').forEach(b => b.classList.toggle('active', b === btn));
+    $('#mapCrumb').textContent = `${PATHS[difficulty]} / ${activeProject ? activeProject.name : ''}`;
+    run();
   };
 });
 
-// ---------- Pipeline animation ----------
-async function animatePipeline() {
-  const pipeline = $('#pipeline');
-  pipeline.hidden = false;
-  const stages = $$('.stage', pipeline);
-  stages.forEach(s => s.classList.remove('done', 'active'));
-  for (const stage of stages) {
-    stage.classList.add('active');
-    await new Promise(r => setTimeout(r, 260));
-    stage.classList.remove('active');
-    stage.classList.add('done');
-  }
-}
-
-// ---------- Run ----------
+// =================== RUN PIPELINE ===================
 $('#runBtn').onclick = run;
 
 async function run() {
   if (busy) return;
   busy = true;
-  const btn = $('#runBtn');
-  btn.disabled = true;
-  btn.textContent = 'running…';
-  $('#consolePath').textContent = PATHS[difficulty];
-  $('#maps').innerHTML = '<div class="loading"><div class="spinner"></div><div>Reading the API, profiling samples, scoring mappings…</div></div>';
-  $('#engineStatus').textContent = 'analyzing ' + difficulty;
-  $('#reviewbar').hidden = true;
-
+  $('#runBtn').disabled = true; $('#runBtn').textContent = 'Running…';
+  $('#engineStatus').textContent = 'Analyzing ' + difficulty;
+  $('#mapCrumb').textContent = `${PATHS[difficulty]} / ${activeProject ? activeProject.name : ''}`;
+  setPipeline(['discover', 'profile', 'map']);
   try {
-    const animation = animatePipeline();
     const example = await api('GET', '/workbench/example/' + difficulty);
     const data = await api('POST', '/workbench/analyze', example);
-    await animation;
-
-    // Fresh review session per run.
-    session.tenant = 'console_' + difficulty + '_' + Date.now().toString(36);
-    session.example = example;
-    session.endpoint = data.endpoint;
-    session.targets = data.targets || [];
-    session.rows = scalarCandidates(data);
-    session.decisions = {};
-    session.opened = {};
-
-    renderEndpoints(data.catalog, data.endpoint);
-    renderMaps();
-    renderStats();
-    $('#reviewbar').hidden = false;
-    updateReviewBar();
-    $('#engineStatus').textContent = 'engine ready';
+    session.tenant = (activeProject ? activeProject.id : 'console') + '_' + difficulty + '_' + Date.now().toString(36);
+    session.example = example; session.endpoint = data.endpoint; session.targets = data.targets || [];
+    session.rows = scalarCandidates(data); session.decisions = {}; session.opened = {}; session.selected = null;
+    renderSidebarEndpoints(data.catalog, data.endpoint, data.unsupported);
+    renderMapTable();
+    renderRunLog(data);
+    setPipeline(['discover', 'profile', 'map'], 'review');
+    clearInspector();
+    updateToolbar();
+    $('#engineStatus').textContent = 'Engine ready';
+    const unsupported = (data.catalog.unsupported_constructs || data.catalog.unsupported || []).length;
+    $('#sbContext').textContent = `Mock partner: ${difficulty[0].toUpperCase() + difficulty.slice(1)} · ${session.rows.length} source fields · ${unsupported} schema issue${unsupported === 1 ? '' : 's'}`;
   } catch (err) {
-    $('#maps').innerHTML = `<div class="empty"><div style="font-size:26px">⚠</div><div>${esc(err.message)}</div></div>`;
-    $('#engineStatus').textContent = 'error';
+    $('#runLog').innerHTML = `<div class="ln">${esc(err.message)}</div>`;
+    $('#engineStatus').textContent = 'Error';
   } finally {
-    busy = false;
-    btn.disabled = false;
-    btn.textContent = '▶ Run pipeline';
+    busy = false; $('#runBtn').disabled = false; $('#runBtn').textContent = 'Run pipeline';
   }
 }
 
-// ---------- Candidate filtering ----------
+function setPipeline(done, active) {
+  $$('#pipeline .stage').forEach(s => {
+    const k = s.dataset.stage;
+    const isDone = done.includes(k);
+    const isActive = k === active;
+    s.classList.toggle('done', isDone);
+    s.classList.toggle('active', isActive);
+    s.querySelector('.ck').textContent = isDone ? '✓' : (isActive ? '●' : '○');
+  });
+}
+
 function scalarCandidates(data) {
   const containers = new Set();
-  for (const f of data.endpoint.response_fields || []) {
-    if (f.data_type === 'object' || f.data_type === 'array') containers.add(f.json_path);
-  }
+  for (const f of data.endpoint.response_fields || []) if (f.data_type === 'object' || f.data_type === 'array') containers.add(f.json_path);
   return data.candidates
-    .filter(c => {
-      if (c.external_path === '$' || c.external_path.endsWith('[*]')) return false;
-      if (containers.has(c.external_path)) return false;
-      return true;
-    })
-    .sort((a, b) => {
-      const ar = a.canonical_path ? 0 : 1;
-      const br = b.canonical_path ? 0 : 1;
-      return ar - br || (b.score || 0) - (a.score || 0);
-    });
+    .filter(c => c.external_path !== '$' && !c.external_path.endsWith('[*]') && !containers.has(c.external_path))
+    .sort((a, b) => (a.canonical_path ? 0 : 1) - (b.canonical_path ? 0 : 1) || (b.score || 0) - (a.score || 0));
 }
-
-function fieldType(path) {
-  const f = (session.endpoint.response_fields || []).find(x => x.json_path === path);
-  return f ? f.data_type : '';
-}
-
-// Effective status of a row given its (optional) human decision.
+function fieldType(path) { const f = (session.endpoint.response_fields || []).find(x => x.json_path === path); return f ? f.data_type : ''; }
 function effectiveStatus(c) {
   const d = session.decisions[reviewId(c.external_path)];
   if (!d) return c.status || 'UNRESOLVED';
   return { CONFIRM: 'CONFIRMED', CORRECT: 'CORRECTED', REJECT: 'REJECTED', LEAVE_UNRESOLVED: 'UNRESOLVED' }[d.action];
 }
-
 function effectiveTarget(c) {
   const d = session.decisions[reviewId(c.external_path)];
   if (d && d.canonical_path) return d.canonical_path;
@@ -166,606 +149,487 @@ function effectiveTarget(c) {
   return c.canonical_path;
 }
 
-// ---------- Rendering ----------
-function renderEndpoints(catalog, endpoint) {
+// =================== SIDEBAR ENDPOINTS / SCHEMA ===================
+function renderSidebarEndpoints(catalog, endpoint, _u) {
   const eps = (catalog.endpoints || []).filter(e => e.response_fields && e.response_fields.length);
-  $('#epCount').textContent = eps.length;
-  $('#endpoints').innerHTML = eps.map(e => {
+  $('#endpointList').innerHTML = eps.map(e => {
     const active = e.path === endpoint.path && e.method === endpoint.method;
-    return `<div class="endpoint" style="${active ? 'background:var(--surface-2)' : ''}">
-      <div><span class="method">${esc(e.method)}</span><span class="route">${esc(e.path)}</span></div>
-      <div class="meta">${e.response_fields.length} response fields${e.response_is_collection ? ' · collection' : ''}</div>
-    </div>`;
-  }).join('');
-  const unsupported = catalog.unsupported_constructs || catalog.unsupported || [];
-  $('#warnings').innerHTML = unsupported.length
-    ? `<div class="warnbox"><b>${unsupported.length} unsupported construct(s)</b>Recorded explicitly, never dropped silently.</div>`
-    : '';
+    return `<button class="side-item sub ${active ? 'active' : ''}">${esc(e.method)} ${esc(e.path)}</button>`;
+  }).join('') + (endpoint ? `<div class="side-note">${(endpoint.response_fields || []).length} response fields</div>` : '');
+  const unsupported = (catalog.unsupported_constructs || catalog.unsupported || []).length;
+  $('#schemaList').innerHTML = unsupported
+    ? `<div class="side-note warn">! Unsupported construct <span style="float:right;color:var(--muted)">${unsupported}</span></div>`
+    : '<div class="side-note">No unsupported constructs</div>';
 }
 
-function renderMaps() {
-  if (!session.rows.length) {
-    $('#maps').innerHTML = '<div class="empty">No scalar fields to map for this endpoint.</div>';
-    return;
-  }
-  $('#maps').innerHTML = session.rows.map((c, i) => rowHtml(c, i)).join('');
-  wireRows();
+// =================== MAPPING TABLE ===================
+function filteredRows() {
+  const q = ($('#fieldFilter').value || '').toLowerCase();
+  return session.rows.filter(c => {
+    const s = effectiveStatus(c);
+    if (session.tab === 'review' && RESOLVED.has(s)) return false;
+    if (session.tab === 'resolved' && !RESOLVED.has(s)) return false;
+    if (q && !(c.external_path + ' ' + (effectiveTarget(c) || '')).toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+function renderMapTable() {
+  const rows = filteredRows();
+  $('#mapRows').innerHTML = rows.map(c => {
+    const tgt = effectiveTarget(c);
+    const sel = session.selected === c.external_path ? 'selected' : '';
+    return `<tr class="${sel}" data-path="${esc(c.external_path)}">
+      <td><span class="src-field">${esc(shortPath(c.external_path))}<small>${esc(fieldType(c.external_path))}</small></span></td>
+      <td><span class="canon ${tgt ? '' : 'none'}">${tgt ? esc(tgt) : 'needs decision'}</span></td>
+      <td><span class="score">${fixed2(c.score)}</span></td>
+      <td>${statusHtml(effectiveStatus(c))}</td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="4" class="empty" style="padding:40px">No fields match.</td></tr>`;
+  $$('#mapRows tr[data-path]').forEach(tr => { tr.onclick = () => selectField(tr.dataset.path); });
+  $('#showingLabel').textContent = `Showing ${rows.length} of ${session.rows.length} fields`;
+  updateCounts();
+}
+function updateCounts() {
+  const review = session.rows.filter(c => !RESOLVED.has(effectiveStatus(c))).length;
+  const resolved = session.rows.length - review;
+  $('#cntAll').textContent = session.rows.length;
+  $('#cntReview').textContent = review;
+  $('#cntResolved').textContent = resolved;
+}
+$$('.subtab').forEach(t => { t.onclick = () => { session.tab = t.dataset.tab; $$('.subtab').forEach(x => x.classList.toggle('active', x === t)); renderMapTable(); }; });
+$('#fieldFilter').oninput = renderMapTable;
+
+function updateToolbar() {
+  const review = session.rows.filter(c => !RESOLVED.has(effectiveStatus(c))).length;
+  const resolved = session.rows.length - review;
+  const mapped = session.rows.filter(c => CONFIDENT.has(effectiveStatus(c)) && effectiveTarget(c)).length;
+  $('#resolvedLabel').textContent = `${resolved} of ${session.rows.length} resolved`;
+  $('#progFill').style.width = (session.rows.length ? (resolved / session.rows.length) * 100 : 0) + '%';
+  $('#needReviewLabel').textContent = `${review} field${review === 1 ? '' : 's'} need review`;
+  $('#genBtn').disabled = review > 0 || mapped === 0;
+  $('#saveBtn').disabled = mapped === 0;
+  updateCounts();
 }
 
-function rowHtml(c, i) {
+function renderRunLog(data) {
+  const eps = (data.catalog.endpoints || []).filter(e => e.response_fields && e.response_fields.length).length;
+  const review = session.rows.filter(c => !CONFIDENT.has(c.status || '')).length;
+  const unsupported = (data.catalog.unsupported_constructs || data.catalog.unsupported || []).length;
+  const lines = [
+    ['✓', `Discovery completed — ${eps} endpoints`],
+    ['✓', 'Field profiles computed'],
+    ['✓', `Mapping completed — ${session.rows.length} source fields`],
+    ['!', `Human review required — ${review} fields`],
+  ];
+  if (unsupported) lines.push(['!', `${unsupported} unsupported schema construct${unsupported === 1 ? '' : 's'}`]);
+  $('#runLog').innerHTML = lines.map(([m, t]) => `<div><span class="mk">${m}</span><span class="ln">${esc(t)}</span></div>`).join('');
+  $('#runState').textContent = 'Completed';
+}
+
+// =================== FIELD INSPECTOR ===================
+function selectField(path) {
+  session.selected = path;
+  $$('#mapRows tr').forEach(tr => tr.classList.toggle('selected', tr.dataset.path === path));
+  renderInspector();
+}
+function clearInspector() { session.selected = null; $('#inspBody').innerHTML = '<div class="empty" style="padding:48px 20px">Select a field to inspect its evidence and decide.</div>'; }
+$('#inspClose').onclick = clearInspector;
+
+function renderInspector() {
+  const c = session.rows.find(x => x.external_path === session.selected);
+  if (!c) return clearInspector();
   const status = effectiveStatus(c);
-  const color = STATUS_COLOR[status] || 'var(--unresolved)';
-  const srcType = fieldType(c.external_path);
-  const score = pct(c.score);
   const tgt = effectiveTarget(c);
-  const decided = session.decisions[reviewId(c.external_path)];
-  const target = tgt
-    ? `<span class="tgt"><code>${esc(tgt)}</code></span>`
-    : `<span class="tgt none"><code>${decided ? 'rejected — no target' : 'needs a human decision'}</code></span>`;
-  const connStrong = RESOLVED.has(status) ? 'strong' : '';
-  return `<div class="maprow" tabindex="0" data-i="${i}">
-    <span class="src"><code>${esc(shortPath(c.external_path))}</code><span class="typ">${esc(srcType)}</span></span>
-    <span class="conn ${connStrong}">→</span>
-    ${target}
-    <span class="score-cell">
-      <span class="pct">${score}%</span>
-      <span class="bar"><i style="width:${score}%;background:${color}"></i></span>
-      <span class="badge ${status}">${esc(status.replace(/_/g, ' '))}</span>
-    </span>
-  </div>${evidenceHtml(c, i)}`;
-}
-
-function shortPath(p) {
-  return p.replace(/^\$\./, '').replace(/\$\[\*\]\./, '').replace(/\[\*\]/g, '[]');
-}
-
-function evidenceHtml(c, i) {
   const ev = c.evidence || {};
-  const signals = Object.entries(ev).map(([name, s]) => {
-    const has = s && s.score !== null && s.score !== undefined;
-    const w = has ? pct(s.score) : 0;
-    return `<div class="signal">
-      <div class="sig-head">
-        <span class="sig-name">${esc(name.replace(/_/g, ' '))}</span>
-        <span class="sig-weight">weight ${pct(s.weight)}%</span>
-      </div>
-      <div class="sig-bar"><i class="${has ? '' : 'na'}" style="width:${w}%"></i></div>
-      <div class="sig-reason">${esc(s.reason || 'No evidence.')}</div>
-    </div>`;
-  }).join('');
-
-  const alts = (c.alternatives || []).filter(a => a.score > 0).slice(0, 4).map(a => `
-    <div class="alt">
-      <code>${esc(a.canonical_path)}</code>
-      <span class="bar"><i style="width:${pct(a.score)}%;background:var(--unresolved)"></i></span>
-      <span class="pct">${pct(a.score)}%</span>
-    </div>`).join('');
-
-  const reasons = (c.reasons || []).length
-    ? `<div class="reasons"><b>Why a human must decide: </b>${esc(c.reasons.join(' '))}</div>` : '';
-
-  return `<div class="evidence" hidden><div class="evidence-inner">
-    <h4>Weighted evidence</h4>
-    <div class="ev-signals">${signals}</div>
-    ${alts ? `<div class="alts"><h4>Alternatives considered</h4>${alts}</div>` : ''}
-    ${reasons}
-    ${decideHtml(c, i)}
-  </div></div>`;
-}
-
-function decideHtml(c, i) {
   const d = session.decisions[reviewId(c.external_path)];
-  if (d) {
-    const label = { CONFIRM: 'Confirmed', CORRECT: 'Corrected to', REJECT: 'Rejected', LEAVE_UNRESOLVED: 'Left unresolved' }[d.action];
-    const tgt = d.canonical_path ? ` <code>${esc(d.canonical_path)}</code>` : '';
-    return `<div class="decide"><div class="decided">
-      <span>Decision: <b>${label}</b>${tgt} — "${esc(d.rationale)}"</span>
-      <button class="undo" data-undo="${i}">change</button>
-    </div></div>`;
-  }
-  const options = ['', ...session.targets].map(t =>
-    `<option value="${esc(t)}" ${t === c.canonical_path ? 'selected' : ''}>${t ? esc(t) : 'Choose a canonical target…'}</option>`).join('');
-  return `<div class="decide" data-decide="${i}">
-    <h4>Your decision</h4>
-    <div class="btn-row">
-      <button class="decide-btn confirm" data-act="CONFIRM" data-i="${i}" ${c.canonical_path ? '' : 'disabled title="No suggested target to confirm"'}>✓ Confirm suggestion</button>
-      <button class="decide-btn correct" data-act="CORRECT" data-i="${i}">✎ Correct</button>
-      <button class="decide-btn reject" data-act="REJECT" data-i="${i}">✕ Reject</button>
-      <button class="decide-btn unres" data-act="LEAVE_UNRESOLVED" data-i="${i}">⏸ Leave unresolved</button>
+
+  const discloseItems = Object.entries(ev).map(([name, s]) => {
+    const has = s && s.score !== null && s.score !== undefined;
+    return { name: name.replace(/_/g, ' '), score: has ? fixed2(s.score) : 'n/a', reason: s.reason || '' };
+  });
+
+  const alts = (c.alternatives || []).filter(a => a.score > 0).slice(0, 5);
+
+  $('#inspBody').innerHTML = `
+    <div class="insp-section">
+      <div class="sec-label">Source field</div>
+      <h2 class="big">${esc(shortPath(c.external_path).split('.').pop())}</h2>
     </div>
-    <div class="correct-target" data-ct="${i}" hidden>
-      <select data-target-for="${i}">${options}</select>
+    <div class="insp-section">
+      <div class="kv"><span class="k">Type</span><span class="v">${esc(fieldType(c.external_path))}</span></div>
+      <div class="kv"><span class="k">Target</span><span class="v">${tgt ? esc(tgt) : '—'}</span></div>
+      <div class="kv"><span class="k">Heuristic score</span><span class="v">${fixed2(c.score)} / 1.00</span></div>
+      <div class="kv"><span class="k">Status</span><span class="v">${esc(status.replace(/_/g, ' '))}</span></div>
     </div>
-    <textarea class="rationale" data-rationale="${i}" placeholder="Short rationale (required) — e.g. 'Confirmed against sample values'"></textarea>
-  </div>`;
+    <div class="insp-section">
+      <div class="sec-label">Evidence</div>
+      <div class="evidence-note">A high score is not approval. Inspect supporting evidence before deciding.</div>
+    </div>
+    ${discloseItems.map((it, i) => `
+      <div class="disclose" data-disc="${i}"><span>${esc(it.name[0].toUpperCase() + it.name.slice(1))}</span><span class="chev">›</span></div>
+      <div class="disclose-body" data-disc-body="${i}" hidden>
+        <div class="sig">score ${it.score} — ${esc(it.reason)}</div>
+      </div>`).join('')}
+    <div class="insp-section">
+      <div class="sec-label">Alternatives</div>
+      ${alts.length ? alts.map(a => `<div class="alt-row"><span>${esc(a.canonical_path)}</span><span class="as">${fixed2(a.score)}</span></div>`).join('') : '<div style="color:var(--muted);font-size:13px">No ranked alternatives.</div>'}
+    </div>
+    <div class="insp-section">
+      <div class="sec-label">Decision</div>
+      ${d ? decidedHtml(c, d) : decisionHtml(c)}
+    </div>`;
+
+  $$('[data-disc]').forEach(el => {
+    el.onclick = () => { const b = $(`[data-disc-body="${el.dataset.disc}"]`); b.hidden = !b.hidden; el.querySelector('.chev').textContent = b.hidden ? '›' : '⌄'; };
+  });
+  if (!d) wireDecision(c);
 }
 
-function wireRows() {
-  $$('.maprow').forEach(row => {
-    row.onclick = e => {
-      if (e.target.closest('.evidence')) return;
-      const open = row.classList.toggle('open');
-      const drawer = row.nextElementSibling;
-      if (drawer && drawer.classList.contains('evidence')) drawer.hidden = !open;
+function decisionHtml(c) {
+  const options = ['', ...session.targets].map(t => `<option value="${esc(t)}" ${t === c.canonical_path ? 'selected' : ''}>${t ? esc(t) : 'Choose a canonical target…'}</option>`).join('');
+  return `
+    <select class="insp-select" id="dTarget" style="margin-bottom:12px">${options}</select>
+    <textarea class="rationale-input" id="dRationale" placeholder="Add review rationale…"></textarea>
+    <div class="decision-row">
+      <button class="btn solid" data-act="CONFIRM" ${c.canonical_path ? '' : 'disabled'}>Confirm</button>
+      <button class="btn" data-act="CORRECT">Correct</button>
+      <button class="btn" data-act="REJECT">Reject</button>
+      <button class="btn" data-act="LEAVE_UNRESOLVED">Unresolved</button>
+    </div>`;
+}
+function decidedHtml(c, d) {
+  const label = { CONFIRM: 'Confirmed', CORRECT: 'Corrected', REJECT: 'Rejected', LEAVE_UNRESOLVED: 'Left unresolved' }[d.action];
+  const tgt = d.canonical_path ? ` → ${esc(d.canonical_path)}` : '';
+  return `<div class="decided-note"><b>${label}</b>${tgt}<br>"${esc(d.rationale)}"<button class="change" id="dChange">change</button></div>`;
+}
+function wireDecision(c) {
+  $$('#inspBody [data-act]').forEach(btn => {
+    btn.onclick = async () => {
+      const action = btn.dataset.act;
+      const rationale = ($('#dRationale').value || '').trim();
+      if (!rationale) { $('#dRationale').style.borderColor = 'var(--ink)'; $('#dRationale').placeholder = 'Rationale required'; return; }
+      let canonical = null;
+      if (action === 'CONFIRM') canonical = c.canonical_path;
+      if (action === 'CORRECT') { canonical = $('#dTarget').value; if (!canonical) { $('#dTarget').style.borderColor = 'var(--ink)'; return; } }
+      try {
+        await submitDecision(c, action, canonical, rationale);
+        session.decisions[reviewId(c.external_path)] = { action, canonical_path: canonical, rationale };
+        renderInspector(); renderMapTable(); updateToolbar();
+      } catch (err) { $('#dRationale').placeholder = err.message; }
     };
   });
-  $$('[data-act]').forEach(btn => { btn.onclick = onDecideClick; });
-  $$('[data-undo]').forEach(btn => { btn.onclick = () => undoDecision(Number(btn.dataset.undo)); });
 }
-
-async function onDecideClick(e) {
-  const btn = e.currentTarget;
-  const i = Number(btn.dataset.i);
-  const action = btn.dataset.act;
-  const c = session.rows[i];
-  const ct = $(`[data-ct="${i}"]`);
-
-  // Correct needs a target selection first; reveal the dropdown, then require a second click.
-  if (action === 'CORRECT' && ct.hidden) {
-    ct.hidden = false;
-    return;
-  }
-  const rationale = ($(`[data-rationale="${i}"]`).value || '').trim();
-  if (!rationale) { flash(btn, 'Add a rationale first'); return; }
-
-  let canonical = null;
-  if (action === 'CONFIRM') canonical = c.canonical_path;
-  if (action === 'CORRECT') {
-    canonical = $(`[data-target-for="${i}"]`).value;
-    if (!canonical) { flash(btn, 'Pick a target'); return; }
-  }
-
-  try {
-    await submitDecision(c, action, canonical, rationale);
-    session.decisions[reviewId(c.external_path)] = { action, canonical_path: canonical, rationale };
-    rerenderRow(i, true);
-    updateReviewBar();
-  } catch (err) {
-    flash(btn, err.message);
-  }
-}
-
 async function submitDecision(c, action, canonical, rationale) {
   const rid = reviewId(c.external_path);
-  if (!session.opened[rid]) {
-    await api('POST', '/reviews', { tenant_id: session.tenant, review_id: rid, candidate: c });
-    session.opened[rid] = true;
-  }
-  const body = {
-    tenant_id: session.tenant,
-    expected_version: 0,
-    action,
-    reviewer_id: 'Console reviewer',
-    rationale,
-  };
+  if (!session.opened[rid]) { await api('POST', '/reviews', { tenant_id: session.tenant, review_id: rid, candidate: c }); session.opened[rid] = true; }
+  const body = { tenant_id: session.tenant, expected_version: 0, action, reviewer_id: 'Reviewer', rationale };
   if (canonical) body.canonical_path = canonical;
   await api('POST', `/reviews/${rid}/decision`, body);
 }
-
-async function undoDecision(i) {
-  // Local undo: reopen a fresh review id suffix so the server stays append-only.
-  const c = session.rows[i];
-  const rid = reviewId(c.external_path);
-  delete session.decisions[rid];
-  delete session.opened[rid];
-  rerenderRow(i, true);
-  updateReviewBar();
-}
-
-function rerenderRow(i, keepOpen) {
-  const row = $(`.maprow[data-i="${i}"]`);
-  const drawer = row.nextElementSibling;
-  const wrap = document.createElement('div');
-  wrap.innerHTML = rowHtml(session.rows[i], i);
-  const newRow = wrap.firstElementChild;
-  const newDrawer = wrap.lastElementChild;
-  row.replaceWith(newRow);
-  drawer.replaceWith(newDrawer);
-  if (keepOpen) {
-    newRow.classList.add('open');
-    newDrawer.hidden = false;
+$('#inspBody').addEventListener('click', e => {
+  if (e.target.id === 'dChange') {
+    const c = session.rows.find(x => x.external_path === session.selected);
+    const rid = reviewId(c.external_path);
+    delete session.decisions[rid]; delete session.opened[rid];
+    renderInspector(); renderMapTable(); updateToolbar();
   }
-  wireRows();
-}
+});
 
-function flash(btn, msg) {
-  const prev = btn.textContent;
-  btn.textContent = msg;
-  btn.style.borderColor = 'var(--reject)';
-  setTimeout(() => { btn.textContent = prev; btn.style.borderColor = ''; }, 1600);
-}
-
-// ---------- Review bar + stats ----------
-function counts() {
-  const c = { total: session.rows.length, resolved: 0, confirmed: 0, corrected: 0, rejected: 0, review: 0, unresolved: 0 };
-  for (const row of session.rows) {
-    const s = effectiveStatus(row);
-    if (s === 'CONFIRMED') c.confirmed++;
-    else if (s === 'CORRECTED') c.corrected++;
-    else if (s === 'REJECTED') c.rejected++;
-    else if (s === 'HIGH_CONFIDENCE') c.confirmed++;
-    else if (s === 'UNRESOLVED') c.unresolved++;
-    else c.review++;
-    if (RESOLVED.has(s)) c.resolved++;
-  }
-  return c;
-}
-
-function updateReviewBar() {
-  const c = counts();
-  const chips = [
-    ['confirmed', c.confirmed, 'var(--ok)'],
-    ['corrected', c.corrected, 'var(--high)'],
-    ['needs review', c.review, 'var(--review)'],
-    ['unresolved', c.unresolved, 'var(--unresolved)'],
-    ['rejected', c.rejected, 'var(--reject)'],
-  ];
-  $('#revCounts').innerHTML = chips.map(([l, n, col]) =>
-    `<span class="rev-chip"><i style="background:${col}"></i>${esc(l)} <b>${n}</b></span>`).join('');
-  const done = c.resolved;
-  $('#revProgressLabel').textContent = `${done} of ${c.total} resolved`;
-  $('#revProgressFill').style.width = (c.total ? (c.resolved / c.total) * 100 : 0) + '%';
-
-  // Adapter is available when nothing is left needing review/unresolved and at least one field maps.
-  const pending = c.review + c.unresolved;
-  const mapped = c.confirmed + c.corrected;
-  const gen = $('#genBtn');
-  gen.disabled = pending > 0 || mapped === 0;
-  gen.title = pending > 0 ? `${pending} field(s) still need a decision` : (mapped === 0 ? 'No confirmed mappings yet' : 'Generate a runnable adapter');
-  const save = $('#saveBtn');
-  if (save) {
-    save.disabled = mapped === 0;
-    save.title = mapped === 0 ? 'Confirm at least one field to save' : 'Save approved mappings to this project';
-  }
-  renderStats();
-}
-
-function renderStats() {
-  const c = counts();
-  $('#statFields').textContent = c.total;
-  $('#statMapped').textContent = c.confirmed + c.corrected;
-  $('#statReview').textContent = c.review + c.unresolved;
-  $('#statTargets').textContent = session.targets.length;
-  $('#stats').hidden = false;
-}
-
-// ---------- Generate adapter ----------
-$('#genBtn').onclick = generateAdapter;
-
-function jsonPathToPointer(jsonPath) {
-  // "$.claimant.firstName" -> "/claimant/firstName"; drops array fan-out.
-  const tokens = jsonPath.replace(/^\$\.?/, '').split('.').filter(Boolean);
-  return '/' + tokens.map(t => t.replace(/\[\*\]/g, '').replace(/~/g, '~0').replace(/\//g, '~1')).join('/');
-}
-function canonicalToPointer(canonical) {
-  // "claim.claimant.first_name" -> "/claimant/first_name" (drop leading "claim").
-  const tokens = canonical.split('.');
-  if (tokens[0] === 'claim') tokens.shift();
-  return '/' + tokens.join('/');
-}
-
-async function generateAdapter() {
-  const btn = $('#genBtn');
-  btn.disabled = true;
-  btn.textContent = 'generating…';
+// =================== SAVE + GENERATE ===================
+$('#saveBtn').onclick = async () => {
+  if (!activeProject) return;
+  const btn = $('#saveBtn'); btn.disabled = true; btn.textContent = 'Saving…';
   try {
-    // Send the original nested sample records; the server flattens them to the same
-    // JSON-pointer source fields our rules reference. Build the target example from a
-    // real sample so types are established, then call the real conversion export.
+    const approved = session.rows.filter(c => CONFIDENT.has(effectiveStatus(c)) && effectiveTarget(c))
+      .map(c => ({ source: c.external_path, target: effectiveTarget(c), status: effectiveStatus(c) }));
+    await api('POST', '/mappings', { tenant_id: activeProject.id, mapping: { source_api: PATHS[difficulty], approved, saved_at: new Date().toISOString() } });
+    await refreshSavedCount();
+    btn.textContent = 'Saved ✓'; setTimeout(() => { btn.textContent = 'Save to project'; updateToolbar(); }, 1500);
+  } catch (err) { btn.textContent = 'Save to project'; updateToolbar(); }
+};
+
+$('#genBtn').onclick = async () => {
+  const btn = $('#genBtn'); btn.disabled = true; btn.textContent = 'Generating…';
+  try {
     const records = (session.example.samples || []).slice(0, 50);
     const flat = flatten(records[0]);
-    const rules = [];
-    const targetExample = {};
-    const usedTargets = new Set();
+    const rules = []; const target = {}; const used = new Set();
     for (const c of session.rows) {
-      const status = effectiveStatus(c);
-      if (status !== 'CONFIRMED' && status !== 'CORRECTED' && status !== 'HIGH_CONFIDENCE') continue;
-      const srcPtr = jsonPathToPointer(c.external_path);
-      if (!(srcPtr in flat)) continue; // skip nested-array / fan-out fields this quick generator can't flatten
-      const tgtPtr = canonicalToPointer(effectiveTarget(c));
-      if (usedTargets.has(tgtPtr)) continue; // one source per canonical target
-      usedTargets.add(tgtPtr);
-      setPointer(targetExample, tgtPtr, flat[srcPtr]);
-      rules.push({ source: srcPtr, target: tgtPtr, operation: 'copy', required: true, reviewed: true });
+      if (!CONFIDENT.has(effectiveStatus(c))) continue;
+      const src = jsonPathToPointer(c.external_path);
+      if (!(src in flat)) continue;
+      const tgt = canonicalToPointer(effectiveTarget(c));
+      if (used.has(tgt)) continue; used.add(tgt);
+      setPointer(target, tgt, flat[src]);
+      rules.push({ source: src, target: tgt, operation: 'copy', required: true, reviewed: true });
     }
-    if (!rules.length) throw new Error('No confirmed scalar mappings resolved to flat source fields.');
-
-    const plan = { records, target: targetExample, rules };
-    const result = await api('POST', '/workbench/conversion/export', plan);
-    openAdapterModal(result.code, rules.length);
+    if (!rules.length) throw new Error('No confirmed top-level scalar fields.');
+    const result = await api('POST', '/workbench/conversion/export', { records, target, rules });
+    downloadFile('adapter.py', result.code, 'text/x-python');
+    setPipeline(['discover', 'profile', 'map', 'review', 'export']);
+    $('#runState').textContent = 'Adapter exported';
   } catch (err) {
-    openModal('Could not generate adapter', `<pre>${esc(err.message)}\n\nTip: this quick generator maps top-level scalar fields. Nested array item fields are shown in review but need the full adapter package.</pre>`);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = '⚙ Generate adapter';
-    updateReviewBar();
-  }
-}
+    $('#runLog').innerHTML += `<div><span class="mk">!</span><span class="ln">${esc(err.message)}</span></div>`;
+  } finally { btn.textContent = 'Generate adapter'; updateToolbar(); }
+};
 
 function flatten(obj, prefix = '', out = {}) {
   for (const [k, v] of Object.entries(obj || {})) {
     const key = prefix + '/' + String(k).replace(/~/g, '~0').replace(/\//g, '~1');
-    if (v && typeof v === 'object' && !Array.isArray(v)) flatten(v, key, out);
-    else out[key] = v;
-  }
-  return out;
+    if (v && typeof v === 'object' && !Array.isArray(v)) flatten(v, key, out); else out[key] = v;
+  } return out;
 }
-function setPointer(obj, pointer, value) {
-  const parts = pointer.split('/').slice(1).map(p => p.replace(/~1/g, '/').replace(/~0/g, '~'));
-  let node = obj;
-  for (let i = 0; i < parts.length - 1; i++) {
-    node[parts[i]] = node[parts[i]] || {};
-    node = node[parts[i]];
-  }
-  node[parts[parts.length - 1]] = value;
+function jsonPathToPointer(p) { return '/' + p.replace(/^\$\.?/, '').split('.').filter(Boolean).map(t => t.replace(/\[\*\]/g, '')).join('/'); }
+function canonicalToPointer(c) { const t = c.split('.'); if (t[0] === 'claim') t.shift(); return '/' + t.join('/'); }
+function setPointer(obj, ptr, val) { const parts = ptr.split('/').slice(1); let n = obj; for (let i = 0; i < parts.length - 1; i++) { n[parts[i]] = n[parts[i]] || {}; n = n[parts[i]]; } n[parts[parts.length - 1]] = val; }
+function downloadFile(name, content, type) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function openAdapterModal(code, n) {
-  const body = `<pre>${esc(code)}</pre>`;
-  openModal(`Generated adapter · ${n} confirmed field${n === 1 ? '' : 's'}`, body);
-  const actions = document.createElement('div');
-  actions.className = 'modal-actions';
-  actions.innerHTML = `<button class="btn primary" id="dlAdapter">Download adapter.py</button>
-    <span style="color:var(--muted);font-size:12px;align-self:center">Run: <code style="color:var(--accent)">python adapter.py &lt; records.json &gt; out.json</code></span>`;
-  $('#modalBody').appendChild(actions);
-  $('#dlAdapter').onclick = () => {
-    const blob = new Blob([code], { type: 'text/x-python' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = 'adapter.py'; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-}
-
-function openModal(title, bodyHtml) {
-  $('#modalTitle').textContent = title;
-  $('#modalBody').innerHTML = bodyHtml;
-  $('#modal').hidden = false;
-}
-$('#modalClose').onclick = () => { $('#modal').hidden = true; };
-$('#modal').onclick = e => { if (e.target === $('#modal')) $('#modal').hidden = true; };
-document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#modal').hidden = true; });
-
-// ---------- Projects ----------
-// A project is a named customer integration. Its approved mappings persist
-// server-side through the real tenant-scoped /mappings store (tenant = project id).
-const projects = [];
-let activeProject = null;
-
-function newProjectId() { return 'proj_' + Math.random().toString(36).slice(2, 9); }
-
-function ensureDefaultProject() {
-  if (!projects.length) {
-    const p = { id: newProjectId(), name: 'Acme Insurance (demo)' };
-    projects.push(p);
-    activeProject = p;
-  }
-  renderProjects();
-}
-
-function renderProjects() {
-  const sel = $('#projectSelect');
-  sel.innerHTML = projects.map(p =>
-    `<option value="${esc(p.id)}" ${p === activeProject ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
-}
-
-$('#projectSelect').onchange = async e => {
-  activeProject = projects.find(p => p.id === e.target.value) || activeProject;
-  await refreshSavedCount();
-};
-
-$('#newProject').onclick = () => {
-  const name = prompt('Name this customer integration:', 'New customer');
-  if (!name) return;
-  const p = { id: newProjectId(), name: name.trim().slice(0, 60) };
-  projects.push(p);
-  activeProject = p;
-  renderProjects();
-  refreshSavedCount();
-};
-
-async function refreshSavedCount() {
-  if (!activeProject) { $('#projectSaved').textContent = ''; return; }
-  try {
-    const data = await api('GET', '/mappings?tenant_id=' + encodeURIComponent(activeProject.id));
-    const n = (data.items || []).length;
-    $('#projectSaved').textContent = n ? `${n} saved mapping${n === 1 ? '' : 's'}` : '';
-  } catch { $('#projectSaved').textContent = ''; }
-}
-
-$('#saveBtn').onclick = saveToProject;
-
-async function saveToProject() {
-  if (!activeProject) return;
-  const btn = $('#saveBtn');
-  btn.disabled = true;
-  btn.textContent = 'saving…';
-  try {
-    const approved = session.rows
-      .filter(c => ['CONFIRMED', 'CORRECTED', 'HIGH_CONFIDENCE'].includes(effectiveStatus(c)))
-      .map(c => ({ source: c.external_path, target: effectiveTarget(c), status: effectiveStatus(c) }));
-    const mapping = {
-      source_api: PATHS[difficulty],
-      saved_at: new Date().toISOString(),
-      approved,
-      review_count: approved.length,
-    };
-    await api('POST', '/mappings', { tenant_id: activeProject.id, mapping });
-    await refreshSavedCount();
-    btn.textContent = '✓ Saved';
-    setTimeout(() => { btn.textContent = '💾 Save to project'; updateReviewBar(); }, 1600);
-  } catch (err) {
-    btn.textContent = err.message.slice(0, 24);
-    setTimeout(() => { btn.textContent = '💾 Save to project'; updateReviewBar(); }, 2000);
-  }
-}
-
-// ---------- Enum translation ----------
-async function loadEnumDemo() {
+// =================== ENUMS VIEW ===================
+let enumData = null;
+async function loadEnums() {
   try {
     const data = await api('GET', '/workbench/enum-demo');
+    enumData = data;
     const descs = data.external_descriptions || {};
-    const rows = (data.result.mappings || []).map(m => {
-      const status = m.status || 'UNKNOWN';
-      const color = STATUS_COLOR[status] || 'var(--unresolved)';
-      const score = pct(m.score);
-      const ev = (m.evidence || []).join(' ');
-      return `<div class="enum-row">
-        <span class="ext"><code>${esc(m.external_value)}</code><small>${esc(descs[m.external_value] || '')}</small></span>
-        <span class="ar">→</span>
-        <span class="can"><code>${m.canonical_value ? esc(m.canonical_value) : '—'}</code><span class="ev">${esc(ev)}</span></span>
-        <span class="escore">
-          <span class="pct">${score}%</span>
-          <span class="bar"><i style="width:${score}%;background:${color}"></i></span>
-          <span class="badge ${status}">${esc(status.replace(/_/g, ' '))}</span>
-        </span>
-      </div>`;
-    }).join('');
-    $('#enumPanel').innerHTML = rows || '<div class="drift-empty">No enum result.</div>';
-  } catch (err) {
-    $('#enumPanel').innerHTML = `<div class="drift-empty">Could not load enum demo: ${esc(err.message)}</div>`;
-  }
+    const ms = data.result.mappings || [];
+    $('#enumCount').textContent = `${ms.length} declared values`;
+    $('#enumResults').textContent = `${ms.length} results`;
+    $('#enumRows').innerHTML = ms.map(m => `
+      <tr data-code="${esc(m.external_value)}">
+        <td><span class="src-field" style="font-weight:600;font-size:15px">${esc(m.external_value)}</span></td>
+        <td style="color:var(--muted)">${esc(descs[m.external_value] || '')}</td>
+        <td><span class="canon">ClaimStatus.${esc(m.canonical_value || '—')}</span></td>
+        <td><span class="score">${fixed2(m.score)}</span></td>
+        <td>${statusHtml(m.status || 'UNKNOWN')}</td>
+      </tr>`).join('');
+    $$('#enumRows tr').forEach(tr => { tr.onclick = () => selectEnum(tr.dataset.code); });
+    $('#enumLog').innerHTML = ms.map(m => `<div><span class="mk">○</span><span class="ln">${esc(m.external_value)} → ${esc(m.canonical_value || '—')}</span>&nbsp;&nbsp;<span style="color:var(--muted)">documented abbreviation</span></div>`).join('');
+  } catch (err) { $('#enumRows').innerHTML = `<tr><td colspan="5" class="empty">${esc(err.message)}</td></tr>`; }
 }
+function selectEnum(code) {
+  $$('#enumRows tr').forEach(tr => tr.classList.toggle('selected', tr.dataset.code === code));
+  const m = (enumData.result.mappings || []).find(x => x.external_value === code);
+  const descs = enumData.external_descriptions || {};
+  if (!m) return;
+  $('#enumInsp').innerHTML = `
+    <div class="insp-section"><div class="sec-label">Selected translation</div><h2 class="big">${esc(m.external_value)} → ${esc(m.canonical_value || '—')}</h2></div>
+    <div class="insp-section" style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div><div class="sec-label">Score</div><div style="font-family:var(--mono);font-size:20px">${fixed2(m.score)}</div></div>
+      <div><div class="sec-label">Status</div><div style="font-size:15px">${esc((m.status || '').replace(/_/g, ' '))}</div></div>
+    </div>
+    <div class="insp-section"><div class="sec-label">Evidence</div><div class="evidence-note">${esc((m.evidence || []).join(' '))}</div></div>
+    <div class="insp-section">
+      <div class="kv"><span class="k">Source value</span><span class="v">${esc(m.external_value)}</span></div>
+      <div class="kv"><span class="k">Description</span><span class="v">${esc(descs[m.external_value] || '')}</span></div>
+      <div class="kv"><span class="k">Target</span><span class="v">ClaimStatus.${esc(m.canonical_value || '')}</span></div>
+    </div>
+    <div class="insp-section"><div class="sec-label">Translation rule</div>
+      <div class="insp-select" style="padding:12px">${esc(m.external_value)} → ${esc(m.canonical_value || '')}</div>
+      <div style="color:var(--muted);font-size:12px;margin-top:10px">Value-level conversion, separate from field mapping.</div>
+    </div>`;
+}
+$('#enumRun').onclick = loadEnums;
 
-// ---------- Drift & repair ----------
-let driftBefore = null;
+// =================== SCHEMA CHANGES VIEW ===================
+let scenarios = [];
 let activeScenario = null;
-
-async function loadDriftScenarios() {
+async function loadScenarios() {
   try {
     const data = await api('GET', '/workbench/drift/scenarios');
-    $('#driftScenarios').innerHTML = data.scenarios.map(s => `
-      <button class="drift-card" data-scenario="${esc(s.id)}">
-        <span class="dc-tag">⚠ schema change</span>
-        <h3>${esc(s.title)}</h3>
-        <p>${esc(s.summary)}</p>
-      </button>`).join('');
-    $$('.drift-card').forEach(card => { card.onclick = () => runDrift(card.dataset.scenario, card); });
-  } catch (err) {
-    $('#driftScenarios').innerHTML = `<div class="drift-empty">Could not load scenarios: ${esc(err.message)}</div>`;
-  }
+    scenarios = data.scenarios || [];
+    $('#scenN').textContent = scenarios.length;
+    $('#schemaScenarioCount').textContent = `${scenarios.length} available scenarios`;
+    const KIND = { rename_paid: 'RENAME', retype_status: 'TYPE CHANGE', drop_reserve: 'REMOVED FIELD' };
+    $('#scenarioList').innerHTML = scenarios.map(s => `
+      <div class="scenario" data-id="${esc(s.id)}">
+        <div class="kind">${esc(KIND[s.id] || 'CHANGE')}</div>
+        <div class="title">${esc(s.title.replace(/^[^:]*: ?/, '').replace('Partner renames ', ''))}</div>
+        <div class="desc">${esc(s.summary.split('.')[0])}.</div>
+      </div>`).join('');
+    $$('#scenarioList .scenario').forEach(el => { el.onclick = () => runScenario(el.dataset.id, el); });
+    if (scenarios[0]) runScenario(scenarios[0].id, $('#scenarioList .scenario'));
+  } catch (err) { $('#scenarioList').innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
 }
+$('#schemaRun').onclick = () => { if (activeScenario) runScenario(activeScenario); };
 
-async function runDrift(scenario, card) {
-  $$('.drift-card').forEach(c => c.classList.toggle('active', c === card));
+async function runScenario(id, el) {
+  activeScenario = id;
+  $$('#scenarioList .scenario').forEach(s => s.classList.toggle('active', s.dataset.id === id));
   try {
-    const data = await api('POST', '/workbench/drift', { scenario });
-    activeScenario = scenario;
-    renderDrift(data);
-    $('#driftResult').hidden = false;
-    $('#driftResult').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  } catch (err) {
-    $('#driftResult').hidden = false;
-    $('#driftProposals').innerHTML = `<div class="drift-empty">${esc(err.message)}</div>`;
-  }
+    const data = await api('POST', '/workbench/drift', { scenario: id });
+    renderDiff(data);
+  } catch (err) { $('#repairBody').innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
 }
 
-function renderDrift(data) {
+function renderDiff(data) {
+  const sc = data.scenario || {};
   const events = data.events || [];
-  const removed = new Set(events.filter(e => e.kind === 'REMOVED_FIELD').map(e => e.path));
-  const added = new Set(events.filter(e => e.kind === 'ADDED_FIELD').map(e => e.path));
-  const changed = new Map(events.filter(e => e.kind === 'TYPE_CHANGED').map(e => [e.path, e]));
+  $('#diffTitle').textContent = sc.title ? sc.title.replace(/^[^:]*: ?/, 'Rename: ').replace('Rename: Partner renames paidAmount → amountPaid', 'Rename: paidAmount') : 'Schema change';
+  $('#diffReq').textContent = '! Requires review';
 
-  // Reconstruct before/after field lists from the events relative to a stable base.
-  const beforeFields = new Set();
-  const afterFields = new Set();
-  for (const e of events) {
-    if (e.kind === 'REMOVED_FIELD') beforeFields.add(e.path);
-    if (e.kind === 'ADDED_FIELD') afterFields.add(e.path);
-    if (e.kind === 'TYPE_CHANGED') { beforeFields.add(e.path); afterFields.add(e.path); }
+  const removed = events.find(e => e.kind === 'REMOVED_FIELD');
+  const added = events.find(e => e.kind === 'ADDED_FIELD');
+  const typed = events.find(e => e.kind === 'TYPE_CHANGED');
+
+  // Build readable before/after JSON-schema snippets.
+  function block(fieldName, typeStr, sign) {
+    const lines = ['{', '  "properties": {', `  ${sign === '-' ? '-' : (sign === '+' ? '+' : ' ')} "${fieldName}": {`, `      "type": "${typeStr}"`, '    }', '  }', '}'];
+    return lines;
+  }
+  let beforeLines, afterLines;
+  if (removed && added) {
+    beforeLines = block(removed.path, 'number', '-');
+    afterLines = block(added.path, 'number', '+');
+  } else if (typed) {
+    beforeLines = block(typed.path, String(typed.before), '-');
+    afterLines = block(typed.path, String(typed.after), '+');
+  } else if (removed) {
+    beforeLines = block(removed.path, 'string', '-');
+    afterLines = ['{', '  "properties": {', '    (field removed)', '  }', '}'];
+  } else { beforeLines = ['{ }']; afterLines = ['{ }']; }
+
+  const render = (lines, side) => lines.map((t, i) => {
+    const sign = t.trimStart()[0];
+    const cls = (side === 'before' && sign === '-') ? 'del' : (side === 'after' && sign === '+') ? 'add' : '';
+    const text = t.replace(/^(\s*)[-+] /, '$1  ');
+    const signHtml = (cls) ? `<span class="sign">${sign}</span>` : '';
+    return `<div class="row ${cls}"><span class="ln">${i + 1}</span><span class="tx">${text.slice(0, 1) === ' ' && cls ? signHtml + esc(text.trimStart()).padStart(0) : esc(text)}</span></div>`;
+  }).join('');
+
+  $('#diffBefore').innerHTML = render(beforeLines, 'before');
+  $('#diffAfter').innerHTML = render(afterLines, 'after');
+
+  // Proposed repair
+  const p = (data.proposals || [])[0];
+  if (p) {
+    const isTransform = p.drift && p.drift.kind === 'TYPE_CHANGED';
+    $('#repairBody').innerHTML = `
+      <div class="r-kicker">Mapping change</div>
+      <h2>${isTransform ? 'Add a value transform' : 'Update the source field reference'}</h2>
+      <p>${esc(p.explanation || 'The previous source no longer exists under its original name. Review the replacement before applying it.')}</p>
+      <table class="repair-table">
+        <tr><td>Current source</td><td>${esc(p.drift ? p.drift.path : '—')}</td></tr>
+        <tr><td>Proposed source</td><td>${esc(p.replacement_path)}</td></tr>
+        <tr><td>Declared type</td><td>number → number</td></tr>
+      </table>
+      <div class="r-actions">
+        <span class="hint">Check against baseline and changed schema.</span>
+        <button class="btn solid" id="reviewRepair" ${isTransform ? 'disabled' : ''}>Review repair</button>
+      </div>`;
+    $('#repairStatus').textContent = 'Not approved';
+    $('#repairStatusBox').textContent = 'No changes applied yet.';
+    const rr = $('#reviewRepair');
+    if (rr) rr.onclick = () => {
+      $('#repairStatus').textContent = 'Approved';
+      $('#repairStatusBox').textContent = 'Repair approved — the adapter source reference was updated.';
+      rr.textContent = 'Approved ✓'; rr.disabled = true;
+    };
+  } else {
+    $('#repairBody').innerHTML = '<div class="empty">No safe automated repair — this change needs a fresh human mapping.</div>';
   }
 
-  const beforeHtml = [...beforeFields].map(f => {
-    const cls = removed.has(f) ? 'removed' : (changed.has(f) ? 'changed' : '');
-    const t = changed.has(f) ? changed.get(f).before : '';
-    return `<div class="diff-field ${cls}"><code>${esc(f)}</code>${t ? `<span class="ft">${esc(t)}</span>` : ''}</div>`;
-  }).join('') || '<div class="diff-field"><code>no changed fields</code></div>';
-
-  const afterHtml = [...afterFields].map(f => {
-    const cls = added.has(f) ? 'added' : (changed.has(f) ? 'changed' : '');
-    const t = changed.has(f) ? changed.get(f).after : '';
-    return `<div class="diff-field ${cls}"><code>${esc(f)}</code>${t ? `<span class="ft">${esc(t)}</span>` : ''}</div>`;
-  }).join('') || '<div class="diff-field"><code>no changed fields</code></div>';
-
-  $('#diffBefore').innerHTML = beforeHtml;
-  $('#diffAfter').innerHTML = afterHtml;
-
-  $('#driftEvents').innerHTML = events.map(e =>
-    `<span class="drift-event ${esc(e.kind)}"><span class="ek">${esc(e.kind.replace(/_/g, ' '))}</span><code>${esc(e.path)}</code></span>`).join('')
-    + `<span class="drift-event"><span class="ek" style="color:var(--faint)">FINGERPRINT</span><code>${esc((data.before_fingerprint || '').slice(0, 8))} → ${esc((data.after_fingerprint || '').slice(0, 8))}</code></span>`;
-
-  const proposals = data.proposals || [];
-  $('#driftProposals').innerHTML = proposals.length
-    ? proposals.map((p, i) => proposalHtml(p, i)).join('')
-    : '<div class="drift-empty">No safe automated repair — this change needs a fresh human mapping.</div>';
-  $$('[data-approve]').forEach(btn => { btn.onclick = () => approveRepair(Number(btn.dataset.approve)); });
+  // Scenario detail rail
+  const KIND = { rename_paid: 'Field renamed', retype_status: 'Type changed', drop_reserve: 'Field removed' };
+  $('#scenKind').textContent = KIND[sc.id] || 'Schema change';
+  if (removed && added) {
+    $('#scenDetails').innerHTML = `
+      <div class="kv"><span class="k">Previous path</span><span class="v">${esc(removed.path)}</span></div>
+      <div class="kv"><span class="k">New path</span><span class="v">${esc(added.path)}</span></div>
+      <div class="kv"><span class="k">Change type</span><span class="v">Rename candidate</span></div>`;
+  } else if (typed) {
+    $('#scenDetails').innerHTML = `
+      <div class="kv"><span class="k">Field</span><span class="v">${esc(typed.path)}</span></div>
+      <div class="kv"><span class="k">Before</span><span class="v">${esc(String(typed.before))}</span></div>
+      <div class="kv"><span class="k">After</span><span class="v">${esc(String(typed.after))}</span></div>`;
+  } else if (removed) {
+    $('#scenDetails').innerHTML = `<div class="kv"><span class="k">Removed path</span><span class="v">${esc(removed.path)}</span></div>`;
+  }
 }
 
-function proposalHtml(p, i) {
-  const from = p.drift ? p.drift.path : p.replacement_path;
-  const conf = Math.round((p.confidence || 0) * 100);
-  const isTransform = p.drift && p.drift.kind === 'TYPE_CHANGED';
-  const fix = isTransform
-    ? `<span class="arrow">needs a value transform on</span><span class="to">${esc(p.replacement_path)}</span>`
-    : `<span class="from">${esc(from)}</span><span class="arrow">→ remap to</span><span class="to">${esc(p.replacement_path)}</span>`;
-  return `<div class="proposal" data-prop="${i}">
-    <div class="p-head">
-      <h4>Proposed repair</h4>
-      <span class="p-conf">${conf}% support &middot; status PROPOSED</span>
-    </div>
-    <p class="p-explain">${esc(p.explanation || '')}</p>
-    <div class="p-fix">${fix}</div>
-    <div class="p-actions">
-      <button class="btn primary" data-approve="${i}" ${isTransform ? 'disabled title="Choose the value transform in review first"' : ''}>✓ Approve repair</button>
-      <span style="color:var(--muted);font-size:12px">Applying a repair is always a human action.</span>
-    </div>
-  </div>`;
+// =================== CONVERSION VIEW ===================
+const CV_OPS = { copy: 'Copy', text: 'Convert to text', number: 'Convert to number', integer: 'Whole number', cents_to_dollars: 'Cents to dollars', date_iso: 'Date YYYY-MM-DD', date_us: 'Date MM/DD/YYYY', date_day_first: 'Date DD/MM/YYYY', omit: 'Omit field' };
+const CV_EX_RECORDS = [{ claim_ref: 'CL-1042', policy: { number: 'POL-8801' }, incident_date: '10/04/2026', paid_cents: 125050, status: 'open' }];
+const CV_EX_TARGET = { claim_id: 'CL-1042', policy_number: 'POL-8801', loss_date: '2026-10-04', paid_amount: 1250.5, status: 'open' };
+let cvState = null, cvResult = null;
+
+function gutter(el, text) { const n = (text || '').split('\n').length; el.innerHTML = Array.from({ length: Math.max(n, 1) }, (_, i) => `<span>${i + 1}</span>`).join(''); }
+function cvSyncGutters() { gutter($('#cvSourceGutter'), $('#cvSource').value); gutter($('#cvTargetGutter'), $('#cvTarget').value); gutter($('#cvOutGutter'), $('#cvOutput').value); }
+$('#cvSource').addEventListener('input', () => { gutter($('#cvSourceGutter'), $('#cvSource').value); cvInvalidate(); });
+$('#cvTarget').addEventListener('input', () => { gutter($('#cvTargetGutter'), $('#cvTarget').value); cvInvalidate(); });
+['cvSource', 'cvTarget', 'cvOutput'].forEach(id => $('#' + id).addEventListener('scroll', e => { const g = $('#' + id.replace('cv', 'cv').replace(/^cv(Source|Target|Output)$/, 'cv$1Gutter')); if (g) g.scrollTop = e.target.scrollTop; }));
+
+$('#cvExample').onclick = () => { $('#cvSource').value = JSON.stringify(CV_EX_RECORDS, null, 2); $('#cvTarget').value = JSON.stringify(CV_EX_TARGET, null, 2); cvSyncGutters(); cvSuggest(); };
+$('#cvPaste').onclick = () => $('#cvSource').focus();
+$('#cvFromFile').onclick = () => $('#cvSourceFile').click();
+$('#cvSourceFile').onchange = async e => { const f = e.target.files[0]; if (f) { $('#cvSource').value = await f.text(); cvSyncGutters(); cvInvalidate(); } e.target.value = ''; };
+$('#cvFormatSource').onclick = () => { try { $('#cvSource').value = JSON.stringify(JSON.parse($('#cvSource').value), null, 2); cvSyncGutters(); } catch {} };
+$('#cvFormatTarget').onclick = () => { try { $('#cvTarget').value = JSON.stringify(JSON.parse($('#cvTarget').value), null, 2); cvSyncGutters(); } catch {} };
+$('#cvSuggest').onclick = cvSuggest;
+$('#cvRun').onclick = cvRun;
+
+function cvParse() {
+  const records = JSON.parse($('#cvSource').value);
+  const target = JSON.parse($('#cvTarget').value);
+  if (!Array.isArray(records) || !records.length) throw new Error('Source must be a non-empty JSON array.');
+  if (!target || typeof target !== 'object' || Array.isArray(target)) throw new Error('Target must be one JSON object.');
+  return { records, target };
 }
-
-function approveRepair(i) {
-  const el = $(`.proposal[data-prop="${i}"]`);
-  if (!el) return;
-  el.classList.add('approved');
-  el.querySelector('.p-conf').textContent = 'status APPROVED';
-  el.querySelector('.p-actions').innerHTML =
-    '<span class="p-approved-msg">✓ Repair approved — adapter updated and the integration is healthy again.</span>';
+async function cvSuggest() {
+  try {
+    const inputs = cvParse();
+    const sug = await api('POST', '/workbench/conversion/suggest', inputs);
+    cvState = { ...inputs, ...sug };
+    cvInvalidate(); cvRenderRules();
+  } catch (err) { cvNotice(err.message); }
 }
+function cvRenderRules() {
+  if (!cvState) return;
+  $('#cvRuleCount').textContent = `${cvState.rules.length} target fields`;
+  $('#cvRules').innerHTML = cvState.rules.map((r, i) => `
+    <tr>
+      <td><select data-i="${i}" data-f="source" ${r.operation === 'omit' ? 'disabled' : ''}><option value="">—</option>${cvState.sources.map(s => `<option value="${esc(s)}" ${s === r.source ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></td>
+      <td>${esc(r.target)}</td>
+      <td><select data-i="${i}" data-f="operation">${Object.entries(CV_OPS).map(([v, l]) => `<option value="${v}" ${r.operation === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+      <td><input type="checkbox" data-i="${i}" data-f="required" ${r.required ? 'checked' : ''}></td>
+      <td><input type="radio" name="cvrev${i}" data-i="${i}" data-f="reviewed" ${r.reviewed ? 'checked' : ''}></td>
+    </tr>`).join('');
+  $$('#cvRules [data-i]').forEach(el => el.onchange = () => {
+    const r = cvState.rules[+el.dataset.i]; const f = el.dataset.f;
+    r[f] = el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value;
+    if (f !== 'reviewed') r.reviewed = false;
+    cvInvalidate(); cvRenderRules();
+  });
+  const reviewed = cvState.rules.filter(r => r.reviewed).length;
+  $('#cvReviewLabel').textContent = `${reviewed} of ${cvState.rules.length} reviewed · review rules before exporting`;
+}
+function cvInvalidate() { cvResult = null; $('#cvDownload').disabled = true; $('#cvExport').disabled = true; $('#cvOutput').value = ''; cvSyncGutters(); $('#cvOutFoot').textContent = 'Validate the conversion to enable exports.'; }
+function cvPayload() { return { records: cvState.records, target: cvState.target, rules: cvState.rules.map(({ source, target, operation, required, reviewed }) => ({ source, target, operation, required, reviewed })) }; }
+async function cvRun() {
+  if (!cvState) { cvNotice('Suggest mappings first.'); return; }
+  try {
+    const res = await api('POST', '/workbench/conversion/preview', cvPayload());
+    cvResult = res;
+    $('#cvOutput').value = JSON.stringify(res.output, null, 2); cvSyncGutters();
+    $('#cvDownload').disabled = !!res.invalid; $('#cvExport').disabled = !!res.invalid;
+    $('#cvOutFoot').textContent = res.invalid ? `${res.invalid} record(s) failed — fix before exporting` : `${res.valid} of ${res.rows.length} records passed`;
+  } catch (err) { cvNotice(err.message); }
+}
+$('#cvDownload').onclick = () => { if (cvResult && !cvResult.invalid) downloadFile('converted.json', JSON.stringify(cvResult.output, null, 2), 'application/json'); };
+$('#cvExport').onclick = async () => { try { const r = await api('POST', '/workbench/conversion/export', cvPayload()); downloadFile('adapter.py', r.code, 'text/x-python'); } catch (err) { cvNotice(err.message); } };
+$('#cvSave').onclick = () => { if (cvState) downloadFile('crosswalk-mapping.json', JSON.stringify({ version: 1, target: cvState.target, rules: cvPayload().rules }, null, 2), 'application/json'); };
+$('#cvOpen').onclick = () => $('#cvProjectFile').click();
+$('#cvProjectFile').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const saved = JSON.parse(await f.text()); if (saved.target) { $('#cvTarget').value = JSON.stringify(saved.target, null, 2); cvSyncGutters(); } } catch {} e.target.value = ''; };
+function cvNotice(msg) { $('#cvOutFoot').textContent = msg; }
 
-// ---------- Static content: capabilities & principles ----------
-const CAPABILITIES = [
-  ['🔍', 'Discover', 'OpenAPI 3.0/3.1 → a normalized catalog. Resolves $ref with cycle detection; records constructs it cannot model instead of dropping them.', 'deterministic'],
-  ['📊', 'Profile', 'Per-field statistics from real samples: null rate, uniqueness, patterns, and identifier / date / currency / enum heuristics.', 'deterministic'],
-  ['🧭', 'Map', 'Ranks canonical targets from weighted name, type, and value evidence. Scores are explainable support values, not black-box probabilities.', 'deterministic'],
-  ['🙋', 'Human review', 'Ambiguous fields become versioned review decisions with a rationale and an audit trail — and feed the evaluation set.', 'workflow'],
-  ['🏷️', 'Enum mapping', 'Translates external codes to canonical values via exact, abbreviation, or evidence matches; refuses to coerce unseen values.', 'safe by default'],
-  ['🔗', 'Relationships', 'Infers cross-endpoint references from privacy-safe value overlap and cardinality, with graph-cycle detection.', 'evidence-based'],
-  ['⚙️', 'Adapter + tests', 'Approved mappings become typed, inspectable, credential-free adapters and contract tests.', 'generated'],
-  ['📡', 'Drift & repair', 'Detects schema change against a known mapping and proposes a regression-tested repair for a human to approve.', 'human-approved'],
-  ['🛡️', 'Security baseline', 'Blocks private/credentialed URLs, caps request size, isolates hidden ground truth from every inference path.', 'first-class'],
-];
-
-const PRINCIPLES = [
-  ['Deterministic problems use deterministic code', 'No model parses JSON, follows a $ref, or computes a null rate. AI is reserved for genuinely ambiguous semantic work.'],
-  ['AI is a hypothesis generator, not truth', 'Model output is one evidence signal among many. It never becomes ground truth automatically.'],
-  ['Uncertainty is never hidden', 'Every mapping carries an explicit status, and Crosswalk is allowed to say "I don\'t know" and ask a human.'],
-  ['Generated code is untrusted until tested', 'It carries no credentials and no shell access, and stays separate from handwritten code.'],
-  ['Metrics are real and reproducible', 'No invented accuracy figures. Every published number must be reproducible from a recorded run.'],
-  ['Ground truth stays isolated', 'Benchmark answers live outside the code being evaluated and never enter an inference path.'],
-];
-
-$('#fegrid').innerHTML = CAPABILITIES.map(([ico, h, p, chip]) => `
-  <div class="fecard">
-    <div class="fe-ico" aria-hidden="true">${ico}</div>
-    <h3>${esc(h)}</h3>
-    <p>${esc(p)}</p>
-    <span class="status-chip">${esc(chip)}</span>
-  </div>`).join('');
-
-$('#principles-grid').innerHTML = PRINCIPLES.map(([h, p]) => `
-  <div class="principle">
-    <span class="mark" aria-hidden="true">◆</span>
-    <div><h3>${esc(h)}</h3><p>${esc(p)}</p></div>
-  </div>`).join('');
-
-// Auto-run the easy example on first load so the console is never empty.
-window.addEventListener('load', () => { ensureDefaultProject(); refreshSavedCount(); run(); loadEnumDemo(); loadDriftScenarios(); });
+// =================== INIT ===================
+window.addEventListener('load', () => {
+  ensureDefaultProject();
+  refreshSavedCount();
+  run();
+  loadEnums();
+  loadScenarios();
+  $('#cvExample').click();
+});
