@@ -1,164 +1,255 @@
 'use strict';
-const $ = selector => document.querySelector(selector);
-const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const pretty = value => JSON.stringify(value, null, 2);
-function parseJSON(text) {
-  return JSON.parse(text, (_key,value)=>{
-    if(typeof value==='number'&&(!Number.isFinite(value)||Math.abs(value)>Number.MAX_SAFE_INTEGER))throw new Error('Numbers are out of range. Encode large IDs as strings.');
-    return value;
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pct = n => Math.round((n || 0) * 100);
+
+const PATHS = {
+  easy: 'GET /claims/{claim_number}',
+  medium: 'GET /losses/{loss_no}',
+  hard: 'GET /cases/{ref}',
+};
+
+// Status → bar color
+const STATUS_COLOR = {
+  CONFIRMED: 'var(--ok)',
+  HIGH_CONFIDENCE: 'var(--high)',
+  REVIEW_REQUIRED: 'var(--review)',
+  CONFLICTING: 'var(--conflict)',
+  UNRESOLVED: 'var(--unresolved)',
+  REJECTED: 'var(--reject)',
+};
+const CONFIDENT = new Set(['CONFIRMED', 'HIGH_CONFIDENCE']);
+
+let difficulty = 'easy';
+let busy = false;
+
+// ---------- Source selection ----------
+$$('.seg button').forEach(btn => {
+  btn.onclick = () => {
+    if (busy) return;
+    difficulty = btn.dataset.diff;
+    $$('.seg button').forEach(b => {
+      const on = b === btn;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    $('#consolePath').textContent = PATHS[difficulty];
+  };
+});
+
+// ---------- Pipeline animation ----------
+async function animatePipeline() {
+  const pipeline = $('#pipeline');
+  pipeline.hidden = false;
+  const stages = $$('.stage', pipeline);
+  stages.forEach(s => s.classList.remove('done', 'active'));
+  for (const stage of stages) {
+    stage.classList.add('active');
+    await new Promise(r => setTimeout(r, 280));
+    stage.classList.remove('active');
+    stage.classList.add('done');
+  }
+}
+
+// ---------- Run ----------
+$('#runBtn').onclick = run;
+
+async function run() {
+  if (busy) return;
+  busy = true;
+  const btn = $('#runBtn');
+  btn.disabled = true;
+  btn.textContent = 'running…';
+  $('#consolePath').textContent = PATHS[difficulty];
+  $('#maps').innerHTML = '<div class="loading"><div class="spinner"></div><div>Reading the API, profiling samples, scoring mappings…</div></div>';
+  $('#engineStatus').textContent = 'analyzing ' + difficulty;
+
+  try {
+    const animation = animatePipeline();
+    const example = await (await fetch('/workbench/example/' + difficulty)).json();
+    const res = await fetch('/workbench/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(example),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Analysis failed');
+    await animation;
+    render(data);
+    $('#engineStatus').textContent = 'engine ready';
+  } catch (err) {
+    $('#maps').innerHTML = `<div class="empty"><div style="font-size:26px">⚠</div><div>${esc(err.message)}</div></div>`;
+    $('#engineStatus').textContent = 'error';
+  } finally {
+    busy = false;
+    btn.disabled = false;
+    btn.textContent = '▶ Run pipeline';
+  }
+}
+
+// ---------- Render ----------
+function render(data) {
+  renderEndpoints(data.catalog, data.endpoint);
+  renderMaps(data);
+  renderStats(data);
+}
+
+function renderEndpoints(catalog, endpoint) {
+  const eps = (catalog.endpoints || []).filter(e => e.response_fields && e.response_fields.length);
+  $('#epCount').textContent = eps.length;
+  $('#endpoints').innerHTML = eps.map(e => {
+    const active = e.path === endpoint.path && e.method === endpoint.method;
+    return `<div class="endpoint" style="${active ? 'background:var(--surface-2)' : ''}">
+      <div><span class="method">${esc(e.method)}</span><span class="route">${esc(e.path)}</span></div>
+      <div class="meta">${e.response_fields.length} response fields${e.response_is_collection ? ' · collection' : ''}</div>
+    </div>`;
+  }).join('');
+
+  // Unsupported constructs (if discovery surfaced any)
+  const unsupported = catalog.unsupported_constructs || catalog.unsupported || [];
+  $('#warnings').innerHTML = unsupported.length
+    ? `<div class="warnbox"><b>${unsupported.length} unsupported construct(s)</b>Recorded explicitly, never dropped silently.</div>`
+    : '';
+}
+
+function scalarCandidates(data) {
+  // Keep leaf (scalar) fields that have a proposed target, newest-ranked first.
+  return data.candidates
+    .filter(c => !c.external_path.endsWith('[*]') && c.external_path !== '$')
+    .sort((a, b) => {
+      const ar = a.canonical_path ? 0 : 1;
+      const br = b.canonical_path ? 0 : 1;
+      return ar - br || (b.score || 0) - (a.score || 0);
+    });
+}
+
+function fieldType(endpoint, path) {
+  const f = (endpoint.response_fields || []).find(x => x.json_path === path);
+  return f ? f.data_type : '';
+}
+
+function renderMaps(data) {
+  const rows = scalarCandidates(data);
+  if (!rows.length) {
+    $('#maps').innerHTML = '<div class="empty">No scalar fields to map for this endpoint.</div>';
+    return;
+  }
+  $('#maps').innerHTML = rows.map((c, i) => rowHtml(c, i, data.endpoint)).join('');
+  $$('.maprow').forEach(row => {
+    row.onclick = () => {
+      const open = row.classList.toggle('open');
+      const drawer = row.nextElementSibling;
+      if (drawer && drawer.classList.contains('evidence')) drawer.hidden = !open;
+    };
   });
 }
-const operations = {copy:'Copy unchanged',text:'Convert to text',number:'Convert to number',integer:'Whole number (no rounding)',cents_to_dollars:'Cents → dollars',date_iso:'Date: YYYY-MM-DD',date_us:'Date: MM/DD/YYYY → ISO',date_day_first:'Date: DD/MM/YYYY → ISO',omit:'Omit this target field'};
-let state = null, result = null, revision = 0, busy = false, pendingMapping = null;
-const exampleRecords = [
-  {claim_ref:'CL-1042',policy:{number:'POL-8801'},incident_date:'10/04/2026',paid_cents:125050,status:'open'},
-  {claim_ref:'CL-1043',policy:{number:'POL-8802'},incident_date:'10/06/2026',paid_cents:9875,status:'closed'},
-  {claim_ref:'CL-1044',policy:{number:'POL-8803'},incident_date:'10/09/2026',paid_cents:0,status:'pending'}
+
+function rowHtml(c, i, endpoint) {
+  const status = c.status || 'UNRESOLVED';
+  const color = STATUS_COLOR[status] || 'var(--unresolved)';
+  const srcType = fieldType(endpoint, c.external_path);
+  const score = pct(c.score);
+  const target = c.canonical_path
+    ? `<span class="tgt"><code>${esc(c.canonical_path)}</code></span>`
+    : `<span class="tgt none"><code>needs a human decision</code></span>`;
+  const connStrong = CONFIDENT.has(status) ? 'strong' : '';
+  return `<div class="maprow" tabindex="0" data-i="${i}">
+    <span class="src"><code>${esc(shortPath(c.external_path))}</code><span class="typ">${esc(srcType)}</span></span>
+    <span class="conn ${connStrong}">→</span>
+    ${target}
+    <span class="score-cell">
+      <span class="pct">${score}%</span>
+      <span class="bar"><i style="width:${score}%;background:${color}"></i></span>
+      <span class="badge ${status}">${esc(status.replace(/_/g, ' '))}</span>
+    </span>
+  </div>${evidenceHtml(c)}`;
+}
+
+function shortPath(p) {
+  return p.replace(/^\$\./, '').replace(/\$\[\*\]\./, '').replace(/\[\*\]/g, '[]');
+}
+
+function evidenceHtml(c) {
+  const ev = c.evidence || {};
+  const signals = Object.entries(ev).map(([name, s]) => {
+    const has = s && s.score !== null && s.score !== undefined;
+    const w = has ? pct(s.score) : 0;
+    return `<div class="signal">
+      <div class="sig-head">
+        <span class="sig-name">${esc(name.replace(/_/g, ' '))}</span>
+        <span class="sig-weight">weight ${pct(s.weight)}%</span>
+      </div>
+      <div class="sig-bar"><i class="${has ? '' : 'na'}" style="width:${w}%"></i></div>
+      <div class="sig-reason">${esc(s.reason || 'No evidence.')}</div>
+    </div>`;
+  }).join('');
+
+  const alts = (c.alternatives || []).filter(a => a.score > 0).slice(0, 4).map(a => `
+    <div class="alt">
+      <code>${esc(a.canonical_path)}</code>
+      <span class="bar"><i style="width:${pct(a.score)}%;background:var(--unresolved)"></i></span>
+      <span class="pct">${pct(a.score)}%</span>
+    </div>`).join('');
+
+  const reasons = (c.reasons || []).length
+    ? `<div class="reasons"><b>Why a human must decide: </b>${esc(c.reasons.join(' '))}</div>` : '';
+
+  return `<div class="evidence" hidden><div class="evidence-inner">
+    <h4>Weighted evidence</h4>
+    <div class="ev-signals">${signals}</div>
+    ${alts ? `<div class="alts"><h4>Alternatives considered</h4>${alts}</div>` : ''}
+    ${reasons}
+  </div></div>`;
+}
+
+function renderStats(data) {
+  const rows = scalarCandidates(data);
+  const confident = rows.filter(c => c.canonical_path && CONFIDENT.has(c.status || '')).length;
+  const review = rows.filter(c => !CONFIDENT.has(c.status || '')).length;
+  $('#statFields').textContent = rows.length;
+  $('#statMapped').textContent = confident;
+  $('#statReview').textContent = review;
+  $('#statTargets').textContent = (data.targets || []).length;
+  $('#stats').hidden = false;
+}
+
+// ---------- Static content: capabilities & principles ----------
+const CAPABILITIES = [
+  ['🔍', 'Discover', 'OpenAPI 3.0/3.1 → a normalized catalog. Resolves $ref with cycle detection; records constructs it cannot model instead of dropping them.', 'deterministic'],
+  ['📊', 'Profile', 'Per-field statistics from real samples: null rate, uniqueness, patterns, and identifier / date / currency / enum heuristics.', 'deterministic'],
+  ['🧭', 'Map', 'Ranks canonical targets from weighted name, type, and value evidence. Scores are explainable support values, not black-box probabilities.', 'deterministic'],
+  ['🙋', 'Human review', 'Ambiguous fields become versioned review decisions with a rationale and an audit trail — and feed the evaluation set.', 'workflow'],
+  ['🏷️', 'Enum mapping', 'Translates external codes to canonical values via exact, abbreviation, or evidence matches; refuses to coerce unseen values.', 'safe by default'],
+  ['🔗', 'Relationships', 'Infers cross-endpoint references from privacy-safe value overlap and cardinality, with graph-cycle detection.', 'evidence-based'],
+  ['⚙️', 'Adapter + tests', 'Approved mappings become typed, inspectable, credential-free adapters and contract tests.', 'generated'],
+  ['📡', 'Drift & repair', 'Detects schema change against a known mapping and proposes a regression-tested repair for a human to approve.', 'human-approved'],
+  ['🛡️', 'Security baseline', 'Blocks private/credentialed URLs, caps request size, isolates hidden ground truth from every inference path.', 'first-class'],
 ];
-const exampleTarget = {claim_id:'CL-1042',policy_number:'POL-8801',loss_date:'2026-10-04',paid_amount:1250.5,status:'open'};
-function notice(message='') { $('#notice').textContent = message; }
-async function api(path, body) {
-  const endpoint=path.startsWith('/')?path:'/workbench/conversion/'+path;
-  const response = await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail==='string' ? data.detail : data.detail?.map(e=>e.msg).join('; ') || 'The request failed. Check your inputs.');
-  return data;
-}
-$('#fetchSchema').onclick=async()=>{
-  const url=$('#schemaUrl').value.trim();
-  if(!url){$('#schemaStatus').textContent='Enter a public OpenAPI URL first.';return;}
-  $('#fetchSchema').disabled=true;$('#schemaStatus').textContent='Fetching and checking the schema…';
-  try{
-    const response=await api('/workbench/remote-openapi',{url});
-    const paths=Object.keys(response.spec.paths||{}).length;
-    $('#schemaStatus').textContent=`Schema loaded: ${paths} documented path${paths===1?'':'s'} · ${response.bytes} bytes. You still need sample records to build a conversion.`;
-  }catch(error){$('#schemaStatus').textContent=error.message;}
-  finally{$('#fetchSchema').disabled=false;}
-};
-const schemaStatus=$('#schemaStatus');
-if(schemaStatus){
-  schemaStatus.insertAdjacentHTML('afterend','<div class="remote-controls"><input id="samplesUrl" type="url" placeholder="https://partner.example.com/claims" aria-label="Public JSON samples URL"><button id="fetchSamples" class="button">Load records ↗</button></div><p id="samplesStatus" class="schema-status" role="status">Only public JSON GET endpoints are supported. No credentials are sent.</p>');
-}
-$('#fetchSamples').onclick=async()=>{
-  const url=$('#samplesUrl').value.trim();
-  if(!url){$('#samplesStatus').textContent='Enter a public JSON URL first.';return;}
-  $('#fetchSamples').disabled=true;$('#samplesStatus').textContent='Fetching and checking records…';
-  try{const response=await api('/workbench/remote-samples',{url});$('#sourceInput').value=JSON.stringify(response.samples,null,2);$('#samplesStatus').textContent=`Loaded ${response.samples.length} record${response.samples.length===1?'':'s'} · ${response.bytes} bytes.`;}
-  catch(error){$('#samplesStatus').textContent=error.message;}
-  finally{$('#fetchSamples').disabled=false;}
-};
-function parseInputs() {
-  if (new TextEncoder().encode($('#sourceInput').value+$('#targetInput').value).length>800000) throw new Error('Use at most 800 KB of sample data.');
-  let records, target;
-  try { records=parseJSON($('#sourceInput').value); } catch(error) { throw new Error('Source JSON: '+error.message); }
-  try { target=parseJSON($('#targetInput').value); } catch(error) { throw new Error('Target JSON: '+error.message); }
-  if (!Array.isArray(records)||!records.length||records.length>200||records.some(r=>!r||Array.isArray(r)||typeof r!=='object')) throw new Error('Source must contain 1–200 JSON objects in an array.');
-  if (!target||Array.isArray(target)||typeof target!=='object'||!Object.keys(target).length) throw new Error('Target must be one non-empty JSON object.');
-  return {records,target};
-}
-function showStep(mapping) {
-  $('#setup').hidden=mapping;$('#workbench').hidden=!mapping;
-  $('#inputStep').classList.toggle('active',!mapping);$('#mappingStep').classList.toggle('active',mapping);
-  $('#inputStep').setAttribute('aria-current',mapping?'false':'step');$('#mappingStep').setAttribute('aria-current',mapping?'step':'false');
-}
-function invalidate() {
-  revision++;result=null;$('#downloadOutput').disabled=true;$('#downloadCode').disabled=true;
-  $('#resultTitle').textContent='See what comes out';$('#resultSummary').textContent='Run your mapping to compare the source with the converted result.';$('#codeHelp').hidden=true;
-}
-async function build(example=false) {
-  if(busy)return;busy=true;$('#build').disabled=true;$('#example').disabled=true;notice('Reading the sample fields…');
-  try {
-    const inputs=parseInputs(), version=revision, suggestions=await api('suggest',inputs);
-    if(version!==revision){notice('Inputs changed. Set up the mapping again.');return;}
-    const next={...inputs,...suggestions};
-    if(example) {
-      const choices=[['/claim_ref','copy'],['/policy/number','copy'],['/incident_date','date_us'],['/paid_cents','cents_to_dollars'],['/status','copy']];
-      next.rules.forEach((rule,i)=>{[rule.source,rule.operation]=choices[i];rule.reason='Example mapping · check before running';});
-    }
-    if(pendingMapping) {
-      const saved=pendingMapping;
-      if(!Array.isArray(saved.rules)||saved.rules.length!==next.rules.length)throw new Error('Saved mapping does not match this target.');
-      const targets=new Set(next.rules.map(r=>r.target));
-      if(new Set(saved.rules.map(r=>r.target)).size!==targets.size)throw new Error('Saved mapping has duplicate targets.');
-      next.rules=saved.rules.map(r=>{
-        if(!targets.has(r.target)||!Object.hasOwn(operations,r.operation)||typeof r.required!=='boolean'||(r.operation!=='omit'&&!next.sources.includes(r.source)))throw new Error('Saved mapping contains fields missing from these samples.');
-        return {target:r.target,source:r.source,operation:r.operation,required:r.required,reviewed:false,reason:'Loaded mapping · review against these records'};
-      });
-      pendingMapping=null;
-    }
-    state=next;invalidate();renderRules();$('#mappingStep').disabled=false;showStep(true);renderRecords();
-    notice(example?'Example loaded. Review the five mappings, then run the conversion.':'Check each mapping, then run the conversion.');
-  } catch(error){state=null;$('#mappingStep').disabled=true;showStep(false);notice(error.message);}
-  finally{busy=false;$('#build').disabled=false;$('#example').disabled=false;if(state)updateReviewCount();}
-}
-function renderRules() {
-  $('#mappingCount').textContent=state.rules.length;
-  $('#rules').innerHTML=state.rules.map((r,i)=>`<tr class="${r.reviewed?'reviewed':''}"><td><code>${esc(r.target)}</code><small>${esc(r.reason||'')} ${r.status?`· ${esc(r.status.toLowerCase().replaceAll('_',' '))}`:''}</small></td><td><select data-index="${i}" data-field="source" aria-label="Source for ${esc(r.target)}" ${r.operation==='omit'?'disabled':''}><option value="">Choose a source field</option>${state.sources.map(s=>`<option value="${esc(s)}" ${s===r.source?'selected':''}>${esc(s)}</option>`).join('')}</select></td><td><select data-index="${i}" data-field="operation" aria-label="Conversion for ${esc(r.target)}">${Object.entries(operations).map(([value,label])=>`<option value="${value}" ${r.operation===value?'selected':''}>${label}</option>`).join('')}</select></td><td><input type="checkbox" data-index="${i}" data-field="required" aria-label="Required ${esc(r.target)}" ${r.required?'checked':''} ${r.operation==='omit'?'disabled':''}></td><td><input type="checkbox" data-index="${i}" data-field="reviewed" aria-label="Reviewed ${esc(r.target)}" ${r.reviewed?'checked':''}></td></tr>`).join('');
-  updateReviewCount();
-}
-function updateReviewCount() {
-  const reviewed=state.rules.filter(r=>r.reviewed).length;
-  $('#reviewCount').textContent=`${reviewed} of ${state.rules.length} reviewed · required fields fail when missing or null`;
-  $('#run').disabled=busy||reviewed!==state.rules.length;
-}
-$('#rules').addEventListener('change',event=>{
-  const element=event.target, rule=state.rules[Number(element.dataset.index)], field=element.dataset.field;
-  if(!rule||!field)return;
-  rule[field]=element.type==='checkbox'?element.checked:element.value;
-  if(field!=='reviewed')rule.reviewed=false;
-  invalidate();renderRules();renderRecord();notice();
-  $(`[data-index="${element.dataset.index}"][data-field="${field}"]`).focus();
-});
-function renderRecords() {
-  $('#recordSelect').innerHTML=state.records.map((_,i)=>`<option value="${i}">${i+1} of ${state.records.length}${result?.rows[i].errors.length?' · errors':''}</option>`).join('');renderRecord();
-}
-function renderRecord() {
-  const index=Number($('#recordSelect').value)||0, row=result?.rows[index];
-  $('#sourcePreview').textContent=pretty(state.records[index]);$('#outputPreview').textContent=row?pretty(row.output):'Your converted data will appear here.';
-  $('#previewLabel').textContent=row?(row.errors.length?'Partial result · not exportable':'Validated'):'Not run yet';
-  $('#recordStatus').textContent=row?(row.errors.length?`${row.errors.length} field errors`:'Passed'):'Awaiting conversion';
-  $('#errors').innerHTML=row?.errors.map(e=>`<p><strong>${esc(e.target)}</strong> — ${esc(e.message)}</p>`).join('')||'';
-}
-function payload() { return {records:state.records,target:state.target,rules:state.rules.map(({source,target,operation,required,reviewed})=>({source,target,operation,required,reviewed}))}; }
-$('#run').onclick=async()=>{
-  if(busy)return;busy=true;const current=revision;updateReviewCount();notice('Converting sample records…');
-  try {
-    const response=await api('preview',payload());if(current!==revision)return;
-    result=response;$('#resultTitle').textContent=`${result.valid} of ${state.records.length} records passed`;
-    $('#resultSummary').textContent=result.invalid?'Fix the errors below before downloading. Failed records are excluded from output.':'Every sample passed the chosen type, required-field, and conversion checks.';
-    $('#downloadOutput').disabled=!!result.invalid;$('#downloadCode').disabled=!!result.invalid;
-    renderRecords();if(result.invalid){$('#recordSelect').value=String(result.rows.findIndex(r=>r.errors.length));renderRecord();}
-    notice(result.invalid?'Some records need attention. Select a record to inspect its errors.':'Conversion complete. Inspect the results or download your files.');
-  }catch(error){notice(error.message);}finally{busy=false;if(state)updateReviewCount();}
-};
-function download(filename,content,type='application/json') {
-  const url=URL.createObjectURL(new Blob([content],{type})),link=document.createElement('a');link.href=url;link.download=filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-}
-$('#downloadOutput').onclick=()=>{if(result&&!result.invalid)download('converted.json',pretty(result.output));};
-$('#downloadCode').onclick=async()=>{
-  if(!result||result.invalid)return;const current=revision;$('#downloadCode').disabled=true;
-  try{const response=await api('export',payload());if(current!==revision)return;download('adapter.py',response.code,'text/x-python');$('#codeHelp').hidden=false;notice('Adapter downloaded. Run it with the command below.');}
-  catch(error){notice(error.message);}finally{$('#downloadCode').disabled=!result||!!result.invalid;}
-};
-$('#save').onclick=()=>{download('crosswalk-mapping.json',pretty({version:1,target:state.target,rules:payload().rules}));notice('Mapping saved with your target example. Source records are not included.');};
-$('#open').onclick=()=>$('#projectFile').click();
-$('#projectFile').onchange=async event=>{
-  try{
-    const file=event.target.files[0];if(!file)return;if(file.size>800000)throw new Error('Mapping file must be under 800 KB.');
-    const saved=parseJSON(await file.text());if(saved?.version!==1||!saved.target||!Array.isArray(saved.rules))throw new Error('Choose a Crosswalk mapping file.');
-    $('#targetInput').value=pretty(saved.target);inputsChanged();pendingMapping=saved;showStep(false);
-    notice('Mapping loaded. Add source records and select Set up field mapping to restore its rules.');
-  }catch(error){notice(error.message);}finally{event.target.value='';}
-};
-for(const kind of ['source','target']) {
-  const suffix=kind==='source'?'Source':'Target';
-  $('#load'+suffix).onclick=()=>$('#'+kind+'File').click();
-  $('#'+kind+'File').onchange=async event=>{
-    try{const file=event.target.files[0];if(!file)return;if(file.size>800000)throw new Error('Choose a file smaller than 800 KB.');$('#'+kind+'Input').value=await file.text();inputsChanged();if(kind==='target')pendingMapping=null;notice(`${file.name} loaded.`);}catch(error){notice(error.message);}finally{event.target.value='';}
-  };
-  $('#'+kind+'Input').oninput=()=>{inputsChanged();if(kind==='target')pendingMapping=null;};
-  $('#format'+suffix).onclick=()=>{try{$('#'+kind+'Input').value=pretty(parseJSON($('#'+kind+'Input').value));notice();}catch(error){notice(`${kind} JSON: ${error.message}`);}};
-}
-function inputsChanged(){invalidate();state=null;$('#mappingStep').disabled=true;}
-$('#build').onclick=()=>build();$('#example').onclick=()=>{if(busy)return;pendingMapping=null;$('#sourceInput').value=pretty(exampleRecords);$('#targetInput').value=pretty(exampleTarget);inputsChanged();build(true);};
-$('#inputStep').onclick=()=>{showStep(false);notice();};$('#mappingStep').onclick=()=>{if(state)showStep(true);};$('#recordSelect').onchange=renderRecord;
+
+const PRINCIPLES = [
+  ['Deterministic problems use deterministic code', 'No model parses JSON, follows a $ref, or computes a null rate. AI is reserved for genuinely ambiguous semantic work.'],
+  ['AI is a hypothesis generator, not truth', 'Model output is one evidence signal among many. It never becomes ground truth automatically.'],
+  ['Uncertainty is never hidden', 'Every mapping carries an explicit status, and Crosswalk is allowed to say "I don\'t know" and ask a human.'],
+  ['Generated code is untrusted until tested', 'It carries no credentials and no shell access, and stays separate from handwritten code.'],
+  ['Metrics are real and reproducible', 'No invented accuracy figures. Every published number must be reproducible from a recorded run.'],
+  ['Ground truth stays isolated', 'Benchmark answers live outside the code being evaluated and never enter an inference path.'],
+];
+
+$('#fegrid').innerHTML = CAPABILITIES.map(([ico, h, p, chip]) => `
+  <div class="fecard">
+    <div class="fe-ico" aria-hidden="true">${ico}</div>
+    <h3>${esc(h)}</h3>
+    <p>${esc(p)}</p>
+    <span class="status-chip">${esc(chip)}</span>
+  </div>`).join('');
+
+$('#principles-grid').innerHTML = PRINCIPLES.map(([h, p]) => `
+  <div class="principle">
+    <span class="mark" aria-hidden="true">◆</span>
+    <div><h3>${esc(h)}</h3><p>${esc(p)}</p></div>
+  </div>`).join('');
+
+// Auto-run the easy example on first load so the console is never empty.
+window.addEventListener('load', () => { run(); });
