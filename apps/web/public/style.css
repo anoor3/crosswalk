@@ -278,6 +278,42 @@ main { max-width: 1320px; margin: 0 auto; padding: 0 28px 80px; }
   color: var(--muted);
 }
 .console-bar .path b { color: var(--ink); }
+.project-chip {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.project-chip .pc-label {
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--faint);
+  font-weight: 600;
+}
+.project-chip select {
+  background: var(--surface-2);
+  border: 1px solid var(--line-bright);
+  border-radius: 7px;
+  padding: 6px 10px;
+  color: var(--ink);
+  font-size: 12px;
+  max-width: 200px;
+}
+.project-chip .pc-new {
+  width: 28px; height: 28px;
+  border: 1px solid var(--line-bright);
+  background: var(--surface-2);
+  border-radius: 7px;
+  color: var(--accent);
+  font-size: 15px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+}
+.project-chip .pc-new:hover { background: var(--surface-3); }
+.project-chip .pc-saved { color: var(--accent); font-size: 11px; }
 
 /* Source selector */
 .sourcebar {
