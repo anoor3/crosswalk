@@ -354,6 +354,7 @@ main { max-width: 1320px; margin: 0 auto; padding: 0 28px 80px; }
 /* ---------- Console body grid ---------- */
 .console-body { display: grid; grid-template-columns: 260px 1fr; min-height: 420px; }
 .console-left { border-right: 1px solid var(--line); background: var(--bg-grid); }
+.console-right { max-height: 560px; }
 .panel-title {
   padding: 13px 16px;
   font-size: 11px;
