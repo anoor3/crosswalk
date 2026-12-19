@@ -28,12 +28,9 @@
       <aside class="sidebar">
         <div class="scroll">
           <div class="side-group">
-            <div class="side-label">Project</div>
-            <select class="proj-select" id="projectSelect"></select>
-            <div class="proj-sub" id="projectSub">Demo project</div>
+            <div class="side-label">Partner API</div>
+            <div class="side-hint">The customer's data shape. Pick one, then Run pipeline.</div>
           </div>
-
-          <div class="side-group"><div class="side-label">Partner API</div></div>
           <div id="partnerList">
             <button class="side-item active" data-diff="easy"><span class="marker">◈</span><span class="name">Clean fields</span><span class="tag">EASY</span></button>
             <button class="side-item" data-diff="medium"><span class="marker">◈</span><span class="name">Abbreviated</span><span class="tag">MED</span></button>
@@ -47,8 +44,7 @@
           <div id="schemaList"></div>
         </div>
         <div class="side-foot">
-          <button class="btn" id="newProject" style="width:100%">+ New project</button>
-          <div class="legal">Mock partner data only.</div>
+          <div class="legal">Local tool · mock partner data. Nothing is sent to a server.</div>
         </div>
       </aside>
 
@@ -57,10 +53,9 @@
         <div class="page-head">
           <div>
             <h1>Field mapping</h1>
-            <div class="crumb" id="mapCrumb">GET /claims/{claim_number} / Acme Insurance</div>
+            <div class="crumb" id="mapCrumb">GET /claims/{claim_number}</div>
           </div>
           <div class="head-actions">
-            <button class="btn" id="saveBtn" disabled>Save to project</button>
             <button class="btn solid" id="runBtn">Run pipeline</button>
           </div>
         </div>
@@ -92,7 +87,7 @@
             </div>
             <div class="col-scroll">
               <table class="data-table" id="mapTable">
-                <thead><tr><th>Source field</th><th>Canonical field</th><th style="width:90px">Score</th><th style="width:200px">Status</th></tr></thead>
+                <thead><tr><th style="width:30%">Source field</th><th>Canonical field</th><th style="width:84px">Score</th><th style="width:160px">Status</th></tr></thead>
                 <tbody id="mapRows"></tbody>
               </table>
               <div class="table-foot"><span id="showingLabel">Showing 0 fields</span></div>
@@ -228,7 +223,7 @@
         <div class="page-head">
           <div>
             <h1>Schema changes</h1>
-            <div class="crumb">Acme Insurance / Simulated partner updates</div>
+            <div class="crumb">Simulated partner updates</div>
           </div>
           <div class="head-actions">
             <button class="btn solid" id="schemaRun">Simulate selected change</button>
