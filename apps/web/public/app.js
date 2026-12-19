@@ -412,6 +412,11 @@ function updateReviewBar() {
   const gen = $('#genBtn');
   gen.disabled = pending > 0 || mapped === 0;
   gen.title = pending > 0 ? `${pending} field(s) still need a decision` : (mapped === 0 ? 'No confirmed mappings yet' : 'Generate a runnable adapter');
+  const save = $('#saveBtn');
+  if (save) {
+    save.disabled = mapped === 0;
+    save.title = mapped === 0 ? 'Confirm at least one field to save' : 'Save approved mappings to this project';
+  }
   renderStats();
 }
 
@@ -520,6 +525,80 @@ function openModal(title, bodyHtml) {
 $('#modalClose').onclick = () => { $('#modal').hidden = true; };
 $('#modal').onclick = e => { if (e.target === $('#modal')) $('#modal').hidden = true; };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#modal').hidden = true; });
+
+// ---------- Projects ----------
+// A project is a named customer integration. Its approved mappings persist
+// server-side through the real tenant-scoped /mappings store (tenant = project id).
+const projects = [];
+let activeProject = null;
+
+function newProjectId() { return 'proj_' + Math.random().toString(36).slice(2, 9); }
+
+function ensureDefaultProject() {
+  if (!projects.length) {
+    const p = { id: newProjectId(), name: 'Acme Insurance (demo)' };
+    projects.push(p);
+    activeProject = p;
+  }
+  renderProjects();
+}
+
+function renderProjects() {
+  const sel = $('#projectSelect');
+  sel.innerHTML = projects.map(p =>
+    `<option value="${esc(p.id)}" ${p === activeProject ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+}
+
+$('#projectSelect').onchange = async e => {
+  activeProject = projects.find(p => p.id === e.target.value) || activeProject;
+  await refreshSavedCount();
+};
+
+$('#newProject').onclick = () => {
+  const name = prompt('Name this customer integration:', 'New customer');
+  if (!name) return;
+  const p = { id: newProjectId(), name: name.trim().slice(0, 60) };
+  projects.push(p);
+  activeProject = p;
+  renderProjects();
+  refreshSavedCount();
+};
+
+async function refreshSavedCount() {
+  if (!activeProject) { $('#projectSaved').textContent = ''; return; }
+  try {
+    const data = await api('GET', '/mappings?tenant_id=' + encodeURIComponent(activeProject.id));
+    const n = (data.items || []).length;
+    $('#projectSaved').textContent = n ? `${n} saved mapping${n === 1 ? '' : 's'}` : '';
+  } catch { $('#projectSaved').textContent = ''; }
+}
+
+$('#saveBtn').onclick = saveToProject;
+
+async function saveToProject() {
+  if (!activeProject) return;
+  const btn = $('#saveBtn');
+  btn.disabled = true;
+  btn.textContent = 'saving…';
+  try {
+    const approved = session.rows
+      .filter(c => ['CONFIRMED', 'CORRECTED', 'HIGH_CONFIDENCE'].includes(effectiveStatus(c)))
+      .map(c => ({ source: c.external_path, target: effectiveTarget(c), status: effectiveStatus(c) }));
+    const mapping = {
+      source_api: PATHS[difficulty],
+      saved_at: new Date().toISOString(),
+      approved,
+      review_count: approved.length,
+    };
+    await api('POST', '/mappings', { tenant_id: activeProject.id, mapping });
+    await refreshSavedCount();
+    btn.textContent = '✓ Saved';
+    setTimeout(() => { btn.textContent = '💾 Save to project'; updateReviewBar(); }, 1600);
+  } catch (err) {
+    btn.textContent = err.message.slice(0, 24);
+    setTimeout(() => { btn.textContent = '💾 Save to project'; updateReviewBar(); }, 2000);
+  }
+}
 
 // ---------- Drift & repair ----------
 let driftBefore = null;
@@ -662,4 +741,4 @@ $('#principles-grid').innerHTML = PRINCIPLES.map(([h, p]) => `
   </div>`).join('');
 
 // Auto-run the easy example on first load so the console is never empty.
-window.addEventListener('load', () => { run(); loadDriftScenarios(); });
+window.addEventListener('load', () => { ensureDefaultProject(); refreshSavedCount(); run(); loadDriftScenarios(); });
