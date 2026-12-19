@@ -23,25 +23,27 @@ Discover · Profile · Map · Review · Generate · Test · Monitor · Repair
 
 ## The problem
 
-### Try the live mapping console
+### Try the workbench
 
 Run `.venv/bin/uvicorn crosswalk_api.app:create_app --factory --host 127.0.0.1 --port 8001`
 and open [the local workbench](http://127.0.0.1:8001/workspace/).
 
-The landing console runs the **real** discovery → profile → map pipeline against three
-mock partner APIs that serve the same claims in increasingly hostile shapes (clean ISO
-fields, abbreviated coded fields, then deeply nested numeric codes). Pick **Easy /
-Medium / Hard** and **Run pipeline** to watch every source field get scored live, with a
-confidence bar, an explicit status (`HIGH_CONFIDENCE`, `REVIEW_REQUIRED`, `CONFLICTING`,
-`UNRESOLVED`), and an expandable breakdown of the weighted name/type/value evidence and
-the alternatives considered. Nothing is hard-coded: on the easy shape a handful of fields
-map confidently, and on the hard shape every field is flagged for a human — the system is
-built to say "I don't know."
+The interface is a single monochrome, developer-tool application with four views
+in the top navigation:
 
-A secondary [conversion workbench](http://127.0.0.1:8001/workspace/convert.html) lets you
-paste your own source records and a target example, review and edit each field conversion,
-test the actual output, and download converted JSON or a runnable, credential-free Python
-adapter. No OpenAPI upload is needed.
+- **Mapping** — pick a partner API (Clean / Abbreviated / Nested codes) and
+  **Run pipeline** to run the real discover → profile → map pipeline. Every field
+  is scored with an explicit status; select a row to inspect its weighted evidence
+  and alternatives, then Confirm / Correct / Reject / leave Unresolved (recorded
+  through the real review API). Resolve the fields and **Generate adapter** to get
+  a runnable `adapter.py`, or **Save to project** to persist the approved mapping.
+- **Conversion** — paste source records and a target example, review field
+  conversion rules, preview the output, and download converted JSON or a
+  credential-free Python adapter.
+- **Enums** — translate abbreviated status codes (`OPN → OPEN`) to canonical
+  values with confidence and evidence.
+- **Schema changes** — simulate a partner schema change, see the before/after
+  diff and detected drift, and approve a proposed repair.
 
 This is a local conversion tool. It does not connect to live customer APIs or
 provide hosted accounts. The broader lifecycle below describes the project’s
