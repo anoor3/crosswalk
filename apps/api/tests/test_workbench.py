@@ -34,6 +34,15 @@ def test_example_discovery_can_be_reviewed() -> None:
         assert decision.json()["state"] == "REJECTED"
 
 
+def test_enum_demo_translates_status_codes() -> None:
+    with TestClient(create_app()) as client:
+        data = client.get("/workbench/enum-demo").json()
+        mappings = {m["external_value"]: m for m in data["result"]["mappings"]}
+        assert mappings["OPN"]["canonical_value"] == "OPEN"
+        assert mappings["CLS"]["canonical_value"] == "CLOSED"
+        assert all(m["status"] == "HIGH_CONFIDENCE" for m in mappings.values())
+
+
 def test_each_difficulty_example_discovers_and_maps() -> None:
     with TestClient(create_app()) as client:
         for difficulty in ("easy", "medium", "hard"):
