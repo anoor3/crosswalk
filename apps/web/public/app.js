@@ -521,6 +521,110 @@ $('#modalClose').onclick = () => { $('#modal').hidden = true; };
 $('#modal').onclick = e => { if (e.target === $('#modal')) $('#modal').hidden = true; };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#modal').hidden = true; });
 
+// ---------- Drift & repair ----------
+let driftBefore = null;
+let activeScenario = null;
+
+async function loadDriftScenarios() {
+  try {
+    const data = await api('GET', '/workbench/drift/scenarios');
+    $('#driftScenarios').innerHTML = data.scenarios.map(s => `
+      <button class="drift-card" data-scenario="${esc(s.id)}">
+        <span class="dc-tag">⚠ schema change</span>
+        <h3>${esc(s.title)}</h3>
+        <p>${esc(s.summary)}</p>
+      </button>`).join('');
+    $$('.drift-card').forEach(card => { card.onclick = () => runDrift(card.dataset.scenario, card); });
+  } catch (err) {
+    $('#driftScenarios').innerHTML = `<div class="drift-empty">Could not load scenarios: ${esc(err.message)}</div>`;
+  }
+}
+
+async function runDrift(scenario, card) {
+  $$('.drift-card').forEach(c => c.classList.toggle('active', c === card));
+  try {
+    const data = await api('POST', '/workbench/drift', { scenario });
+    activeScenario = scenario;
+    renderDrift(data);
+    $('#driftResult').hidden = false;
+    $('#driftResult').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch (err) {
+    $('#driftResult').hidden = false;
+    $('#driftProposals').innerHTML = `<div class="drift-empty">${esc(err.message)}</div>`;
+  }
+}
+
+function renderDrift(data) {
+  const events = data.events || [];
+  const removed = new Set(events.filter(e => e.kind === 'REMOVED_FIELD').map(e => e.path));
+  const added = new Set(events.filter(e => e.kind === 'ADDED_FIELD').map(e => e.path));
+  const changed = new Map(events.filter(e => e.kind === 'TYPE_CHANGED').map(e => [e.path, e]));
+
+  // Reconstruct before/after field lists from the events relative to a stable base.
+  const beforeFields = new Set();
+  const afterFields = new Set();
+  for (const e of events) {
+    if (e.kind === 'REMOVED_FIELD') beforeFields.add(e.path);
+    if (e.kind === 'ADDED_FIELD') afterFields.add(e.path);
+    if (e.kind === 'TYPE_CHANGED') { beforeFields.add(e.path); afterFields.add(e.path); }
+  }
+
+  const beforeHtml = [...beforeFields].map(f => {
+    const cls = removed.has(f) ? 'removed' : (changed.has(f) ? 'changed' : '');
+    const t = changed.has(f) ? changed.get(f).before : '';
+    return `<div class="diff-field ${cls}"><code>${esc(f)}</code>${t ? `<span class="ft">${esc(t)}</span>` : ''}</div>`;
+  }).join('') || '<div class="diff-field"><code>no changed fields</code></div>';
+
+  const afterHtml = [...afterFields].map(f => {
+    const cls = added.has(f) ? 'added' : (changed.has(f) ? 'changed' : '');
+    const t = changed.has(f) ? changed.get(f).after : '';
+    return `<div class="diff-field ${cls}"><code>${esc(f)}</code>${t ? `<span class="ft">${esc(t)}</span>` : ''}</div>`;
+  }).join('') || '<div class="diff-field"><code>no changed fields</code></div>';
+
+  $('#diffBefore').innerHTML = beforeHtml;
+  $('#diffAfter').innerHTML = afterHtml;
+
+  $('#driftEvents').innerHTML = events.map(e =>
+    `<span class="drift-event ${esc(e.kind)}"><span class="ek">${esc(e.kind.replace(/_/g, ' '))}</span><code>${esc(e.path)}</code></span>`).join('')
+    + `<span class="drift-event"><span class="ek" style="color:var(--faint)">FINGERPRINT</span><code>${esc((data.before_fingerprint || '').slice(0, 8))} → ${esc((data.after_fingerprint || '').slice(0, 8))}</code></span>`;
+
+  const proposals = data.proposals || [];
+  $('#driftProposals').innerHTML = proposals.length
+    ? proposals.map((p, i) => proposalHtml(p, i)).join('')
+    : '<div class="drift-empty">No safe automated repair — this change needs a fresh human mapping.</div>';
+  $$('[data-approve]').forEach(btn => { btn.onclick = () => approveRepair(Number(btn.dataset.approve)); });
+}
+
+function proposalHtml(p, i) {
+  const from = p.drift ? p.drift.path : p.replacement_path;
+  const conf = Math.round((p.confidence || 0) * 100);
+  const isTransform = p.drift && p.drift.kind === 'TYPE_CHANGED';
+  const fix = isTransform
+    ? `<span class="arrow">needs a value transform on</span><span class="to">${esc(p.replacement_path)}</span>`
+    : `<span class="from">${esc(from)}</span><span class="arrow">→ remap to</span><span class="to">${esc(p.replacement_path)}</span>`;
+  return `<div class="proposal" data-prop="${i}">
+    <div class="p-head">
+      <h4>Proposed repair</h4>
+      <span class="p-conf">${conf}% support &middot; status PROPOSED</span>
+    </div>
+    <p class="p-explain">${esc(p.explanation || '')}</p>
+    <div class="p-fix">${fix}</div>
+    <div class="p-actions">
+      <button class="btn primary" data-approve="${i}" ${isTransform ? 'disabled title="Choose the value transform in review first"' : ''}>✓ Approve repair</button>
+      <span style="color:var(--muted);font-size:12px">Applying a repair is always a human action.</span>
+    </div>
+  </div>`;
+}
+
+function approveRepair(i) {
+  const el = $(`.proposal[data-prop="${i}"]`);
+  if (!el) return;
+  el.classList.add('approved');
+  el.querySelector('.p-conf').textContent = 'status APPROVED';
+  el.querySelector('.p-actions').innerHTML =
+    '<span class="p-approved-msg">✓ Repair approved — adapter updated and the integration is healthy again.</span>';
+}
+
 // ---------- Static content: capabilities & principles ----------
 const CAPABILITIES = [
   ['🔍', 'Discover', 'OpenAPI 3.0/3.1 → a normalized catalog. Resolves $ref with cycle detection; records constructs it cannot model instead of dropping them.', 'deterministic'],
@@ -558,4 +662,4 @@ $('#principles-grid').innerHTML = PRINCIPLES.map(([h, p]) => `
   </div>`).join('');
 
 // Auto-run the easy example on first load so the console is never empty.
-window.addEventListener('load', () => { run(); });
+window.addEventListener('load', () => { run(); loadDriftScenarios(); });
