@@ -403,6 +403,12 @@ code, pre, .mono { font-family: var(--mono); }
 .conv-grid { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; flex: 1; }
 .editor-pane { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; }
 .editor-pane:last-child { border-right: none; }
+
+/* Conversion view scrolls as a whole and gives the editors real height. */
+#view-conversion { overflow-y: auto; }
+#view-conversion .conv-grid { flex: none; min-height: 440px; }
+#view-conversion .rules-area { min-height: 360px; }
+#view-conversion .code-editor { min-height: 400px; }
 .editor-head, .pane-head {
   display: flex; align-items: center; justify-content: space-between;
   padding: 13px 20px; border-bottom: 1px solid var(--border);
