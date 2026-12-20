@@ -10,9 +10,9 @@
   <div class="app">
     <!-- Top bar -->
     <header class="topbar">
-      <div class="logo"><span class="slashes">///</span> crosswalk</div>
+      <button class="logo" id="homeLogo"><span class="slashes">///</span> crosswalk</button>
       <nav class="topnav" id="topnav">
-        <button data-view="mapping" class="active">Mapping</button>
+        <button data-view="mapping">Mapping</button>
         <button data-view="conversion">Conversion</button>
         <button data-view="enums">Enums</button>
         <button data-view="schema">Schema changes</button>
@@ -24,7 +24,51 @@
     </header>
 
     <!-- Body: sidebar + content -->
-    <div class="body">
+    <div class="body on-home" id="appBody">
+      <!-- ===================== HOME VIEW ===================== -->
+      <section class="content view home active" id="view-home">
+        <div class="home-wrap">
+          <div class="home-kicker">LOCAL API INTEGRATION</div>
+          <h1 class="home-title">Different APIs. One data model.</h1>
+          <p class="home-lead">Crosswalk maps a partner's API fields to your internal model, explains its
+            matches, and generates an adapter from the mappings you approve.</p>
+          <div class="home-actions">
+            <button class="btn solid" id="homeStart">Try it with sample data →</button>
+            <a class="home-link" href="/docs" target="_blank" rel="noopener">90-second walkthrough ↗</a>
+          </div>
+
+          <div class="home-preview">
+            <div class="hp-head"><span><b>Claims API</b> <span class="muted">/ Example</span></span><span class="muted">Illustrative mapping</span></div>
+            <div class="hp-cols">
+              <div class="hp-col">
+                <div class="hp-col-head">Partner payload <span class="mono muted">partner.json</span></div>
+                <div class="hp-code"><pre id="hpPartner"></pre></div>
+              </div>
+              <div class="hp-col hp-matches">
+                <div class="hp-col-head">Field matches</div>
+                <div id="hpMatches"></div>
+              </div>
+              <div class="hp-col">
+                <div class="hp-col-head">Internal model <span class="mono muted">claim.json</span></div>
+                <div class="hp-code"><pre id="hpInternal"></pre></div>
+              </div>
+            </div>
+            <div class="hp-foot"><span>4 source fields</span><span><b>3 matches</b> / 1 needs review</span><span>3 proposed output fields</span></div>
+            <div class="hp-note"><span class="mk">!</span> <b>incurredAmt requires a decision.</b> <span class="muted">It could mean total incurred, reserves, or payments. The field remains unmapped until reviewed.</span></div>
+          </div>
+
+          <div class="home-steps">
+            <span><b>1.</b> Read the API</span><span class="arr">⟶</span>
+            <span><b>2.</b> Match the fields</span><span class="arr">⟶</span>
+            <span><b>3.</b> Review &amp; export</span>
+          </div>
+          <div class="home-foot">
+            <span>Local tool · sample data · no credentials required</span>
+            <a href="/docs" target="_blank" rel="noopener">API reference ↗</a>
+          </div>
+        </div>
+      </section>
+
       <aside class="sidebar">
         <div class="scroll">
           <div class="side-group">
@@ -49,7 +93,7 @@
       </aside>
 
       <!-- ===================== MAPPING VIEW ===================== -->
-      <section class="content view active" id="view-mapping">
+      <section class="content view" id="view-mapping">
         <div class="page-head">
           <div>
             <h1>Field mapping</h1>
