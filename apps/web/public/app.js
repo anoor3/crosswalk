@@ -522,11 +522,54 @@ const CV_EX_RECORDS = [{ claim_ref: 'CL-1042', policy: { number: 'POL-8801' }, i
 const CV_EX_TARGET = { claim_id: 'CL-1042', policy_number: 'POL-8801', loss_date: '2026-10-04', paid_amount: 1250.5, status: 'open' };
 let cvState = null, cvResult = null;
 
-function gutter(el, text) { const n = (text || '').split('\n').length; el.innerHTML = Array.from({ length: Math.max(n, 1) }, (_, i) => `<span>${i + 1}</span>`).join(''); }
-function cvSyncGutters() { gutter($('#cvSourceGutter'), $('#cvSource').value); gutter($('#cvTargetGutter'), $('#cvTarget').value); gutter($('#cvOutGutter'), $('#cvOutput').value); }
-$('#cvSource').addEventListener('input', () => { gutter($('#cvSourceGutter'), $('#cvSource').value); cvInvalidate(); });
-$('#cvTarget').addEventListener('input', () => { gutter($('#cvTargetGutter'), $('#cvTarget').value); cvInvalidate(); });
-['cvSource', 'cvTarget', 'cvOutput'].forEach(id => $('#' + id).addEventListener('scroll', e => { const g = $('#' + id.replace('cv', 'cv').replace(/^cv(Source|Target|Output)$/, 'cv$1Gutter')); if (g) g.scrollTop = e.target.scrollTop; }));
+function gutter(el, text) { if (!el) return; const n = (text || '').split('\n').length; el.innerHTML = Array.from({ length: Math.max(n, 1) }, (_, i) => `<span>${i + 1}</span>`).join(''); }
+
+// JSON → colored HTML tokens for the highlight overlay.
+function highlightJSON(src) {
+  const text = String(src || '');
+  let out = '';
+  const re = /("(?:\\.|[^"\\])*"\s*:?)|\b(true|false)\b|\bnull\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|([{}\[\],:])/g;
+  let last = 0, m;
+  while ((m = re.exec(text)) !== null) {
+    out += esc(text.slice(last, m.index));
+    last = re.lastIndex;
+    if (m[1] !== undefined) {
+      const isKey = m[1].trimEnd().endsWith(':');
+      if (isKey) {
+        const colon = m[1].slice(m[1].lastIndexOf('"') + 1);
+        out += `<span class="tok-key">${esc(m[1].slice(0, m[1].lastIndexOf('"') + 1))}</span><span class="tok-punc">${esc(colon)}</span>`;
+      } else out += `<span class="tok-str">${esc(m[1])}</span>`;
+    } else if (m[2] !== undefined) out += `<span class="tok-bool">${esc(m[2])}</span>`;
+    else if (m[0] === 'null') out += `<span class="tok-null">null</span>`;
+    else if (m[3] !== undefined) out += `<span class="tok-num">${esc(m[3])}</span>`;
+    else if (m[4] !== undefined) out += `<span class="tok-punc">${esc(m[4])}</span>`;
+  }
+  out += esc(text.slice(last));
+  return out + '\n';
+}
+
+// Keep the highlight layer, gutter, and textarea in sync for one editor.
+function paintEditor(taId) {
+  const ta = $('#' + taId);
+  const base = taId.slice(2); // Source / Target / Output
+  const hl = $('#cv' + base + 'HL');
+  const gut = $('#cv' + base + 'Gutter');
+  if (hl) hl.innerHTML = highlightJSON(ta.value);
+  gutter(gut, ta.value);
+}
+function cvSyncGutters() { ['cvSource', 'cvTarget', 'cvOutput'].forEach(paintEditor); }
+
+['cvSource', 'cvTarget', 'cvOutput'].forEach(id => {
+  const ta = $('#' + id);
+  const base = id.slice(2);
+  const hl = $('#cv' + base + 'HL');
+  const gut = $('#cv' + base + 'Gutter');
+  ta.addEventListener('scroll', () => {
+    if (hl) { hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; }
+    if (gut) gut.scrollTop = ta.scrollTop;
+  });
+  if (id !== 'cvOutput') ta.addEventListener('input', () => { paintEditor(id); cvInvalidate(); });
+});
 
 $('#cvExample').onclick = () => { $('#cvSource').value = JSON.stringify(CV_EX_RECORDS, null, 2); $('#cvTarget').value = JSON.stringify(CV_EX_TARGET, null, 2); cvSyncGutters(); cvSuggest(); };
 $('#cvPaste').onclick = () => $('#cvSource').focus();

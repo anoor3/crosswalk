@@ -183,7 +183,7 @@
             <div class="pane-head">Source records <span class="meta"><span>source.json</span><a id="cvFormatSource">Format JSON</a></span></div>
             <div class="code-editor">
               <div class="gutter" id="cvSourceGutter"></div>
-              <textarea id="cvSource" spellcheck="false" placeholder='[{"claim_ref": "CL-1042", "paid_cents": 125050}]'></textarea>
+              <div class="code-wrap"><pre class="hl" id="cvSourceHL" aria-hidden="true"></pre><textarea id="cvSource" spellcheck="false" placeholder='[{"claim_ref": "CL-1042", "paid_cents": 125050}]'></textarea></div>
             </div>
             <div class="pane-foot"><span>JSON array</span><span>UTF-8</span></div>
           </div>
@@ -191,7 +191,7 @@
             <div class="pane-head">Target format <span class="meta"><span>target.json</span><a id="cvFormatTarget">Format JSON</a></span></div>
             <div class="code-editor">
               <div class="gutter" id="cvTargetGutter"></div>
-              <textarea id="cvTarget" spellcheck="false" placeholder='{"claim_id": "CL-1042", "paid_amount": 1250.50}'></textarea>
+              <div class="code-wrap"><pre class="hl" id="cvTargetHL" aria-hidden="true"></pre><textarea id="cvTarget" spellcheck="false" placeholder='{"claim_id": "CL-1042", "paid_amount": 1250.50}'></textarea></div>
             </div>
             <div class="pane-foot"><span>JSON object · target example</span><span>UTF-8</span></div>
           </div>
@@ -214,7 +214,7 @@
           </div>
           <div class="editor-pane">
             <div class="pane-head">Output preview <span class="meta" id="cvOutLabel">Example record</span></div>
-            <div class="code-editor"><div class="gutter" id="cvOutGutter"></div><textarea id="cvOutput" readonly spellcheck="false"></textarea></div>
+            <div class="code-editor"><div class="gutter" id="cvOutputGutter"></div><div class="code-wrap"><pre class="hl" id="cvOutputHL" aria-hidden="true"></pre><textarea id="cvOutput" readonly spellcheck="false"></textarea></div></div>
             <div class="pane-foot">
               <span id="cvOutFoot">Validate the conversion to enable exports.</span>
               <span class="btn-group"><button class="btn sm" id="cvDownload" disabled>Download JSON</button><button class="btn sm" id="cvExport" disabled>Export adapter.py</button></span>
