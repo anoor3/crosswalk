@@ -31,12 +31,19 @@ function statusHtml(status) {
 }
 
 // =================== VIEW SWITCHING ===================
-$$('#topnav button').forEach(btn => {
-  btn.onclick = () => showView(btn.dataset.view);
-});
+$$('#topnav button').forEach(btn => { btn.onclick = () => showView(btn.dataset.view); });
+$('#homeLogo').onclick = () => showView('home');
+$('#homeStart').onclick = () => { showView('mapping'); if (!session.rows.length) run(); };
+
 function showView(name) {
   $$('#topnav button').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+  $('#appBody').classList.toggle('on-home', name === 'home');
+  // Lazy-load each view's data the first time it is opened.
+  if (name === 'mapping' && !session.rows.length) run();
+  if (name === 'enums' && !enumData) loadEnums();
+  if (name === 'schema' && !scenarios.length) loadScenarios();
+  if (name === 'conversion' && !cvState) $('#cvExample').click();
 }
 
 // =================== SESSION / STATE ===================
@@ -584,10 +591,31 @@ $('#cvOpen').onclick = () => $('#cvProjectFile').click();
 $('#cvProjectFile').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const saved = JSON.parse(await f.text()); if (saved.target) { $('#cvTarget').value = JSON.stringify(saved.target, null, 2); cvSyncGutters(); } } catch {} e.target.value = ''; };
 function cvNotice(msg) { $('#cvOutFoot').textContent = msg; }
 
+// =================== HOME PREVIEW ===================
+function renderHomePreview() {
+  $('#hpPartner').textContent = [
+    '{', '  "lossNo": "CLM-88291",', '  "occDt": "09/04/26",',
+    '  "stateCd": "OPN",', '  "incurredAmt": 14200', '}'
+  ].join('\n');
+  $('#hpInternal').textContent = [
+    '{', '  "claim_id": "CLM-88291",', '  "incident_date": "2026-09-04",',
+    '  "status": "OPEN"', '}'
+  ].join('\n');
+  const matches = [
+    ['lossNo', 'claim_id', 'Name and value pattern', false],
+    ['occDt', 'incident_date', 'US date → ISO date', false],
+    ['stateCd', 'status', 'OPN → OPEN', false],
+    ['incurredAmt', 'Needs review', 'Multiple possible meanings', true],
+  ];
+  $('#hpMatches').innerHTML = matches.map(([from, to, why, flag]) => `
+    <div class="hp-match ${flag ? 'review' : ''}">
+      <div class="top"><span>${esc(from)}</span><span class="arr">⟶</span><span class="to ${flag ? 'flag' : ''}">${esc(to)}</span></div>
+      <div class="why">${esc(why)}</div>
+    </div>`).join('');
+}
+
 // =================== INIT ===================
 window.addEventListener('load', () => {
-  run();
-  loadEnums();
-  loadScenarios();
-  $('#cvExample').click();
+  renderHomePreview();
+  showView('home');
 });
