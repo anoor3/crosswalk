@@ -441,10 +441,18 @@ function renderDiff(data) {
   const added = events.find(e => e.kind === 'ADDED_FIELD');
   const typed = events.find(e => e.kind === 'TYPE_CHANGED');
 
-  // Build readable before/after JSON-schema snippets.
+  // Build readable before/after JSON-schema snippets as { sign, text } lines.
+  // sign: '-' deletion, '+' addition, ' ' unchanged.
   function block(fieldName, typeStr, sign) {
-    const lines = ['{', '  "properties": {', `  ${sign === '-' ? '-' : (sign === '+' ? '+' : ' ')} "${fieldName}": {`, `      "type": "${typeStr}"`, '    }', '  }', '}'];
-    return lines;
+    return [
+      { sign: ' ', text: '{' },
+      { sign: ' ', text: '  "properties": {' },
+      { sign, text: `    "${fieldName}": {` },
+      { sign, text: `      "type": "${typeStr}"` },
+      { sign, text: '    }' },
+      { sign: ' ', text: '  }' },
+      { sign: ' ', text: '}' },
+    ];
   }
   let beforeLines, afterLines;
   if (removed && added) {
@@ -455,19 +463,23 @@ function renderDiff(data) {
     afterLines = block(typed.path, String(typed.after), '+');
   } else if (removed) {
     beforeLines = block(removed.path, 'string', '-');
-    afterLines = ['{', '  "properties": {', '    (field removed)', '  }', '}'];
-  } else { beforeLines = ['{ }']; afterLines = ['{ }']; }
+    afterLines = [
+      { sign: ' ', text: '{' },
+      { sign: ' ', text: '  "properties": {' },
+      { sign: ' ', text: '    (field removed)' },
+      { sign: ' ', text: '  }' },
+      { sign: ' ', text: '}' },
+    ];
+  } else { beforeLines = [{ sign: ' ', text: '{ }' }]; afterLines = [{ sign: ' ', text: '{ }' }]; }
 
-  const render = (lines, side) => lines.map((t, i) => {
-    const sign = t.trimStart()[0];
-    const cls = (side === 'before' && sign === '-') ? 'del' : (side === 'after' && sign === '+') ? 'add' : '';
-    const text = t.replace(/^(\s*)[-+] /, '$1  ');
-    const signHtml = (cls) ? `<span class="sign">${sign}</span>` : '';
-    return `<div class="row ${cls}"><span class="ln">${i + 1}</span><span class="tx">${text.slice(0, 1) === ' ' && cls ? signHtml + esc(text.trimStart()).padStart(0) : esc(text)}</span></div>`;
+  const render = lines => lines.map((l, i) => {
+    const cls = l.sign === '-' ? 'del' : (l.sign === '+' ? 'add' : '');
+    const mark = l.sign === ' ' ? '\u00a0' : l.sign;
+    return `<div class="row ${cls}"><span class="ln">${i + 1}</span><span class="sign">${mark}</span><span class="tx">${esc(l.text)}</span></div>`;
   }).join('');
 
-  $('#diffBefore').innerHTML = render(beforeLines, 'before');
-  $('#diffAfter').innerHTML = render(afterLines, 'after');
+  $('#diffBefore').innerHTML = render(beforeLines);
+  $('#diffAfter').innerHTML = render(afterLines);
 
   // Proposed repair
   const p = (data.proposals || [])[0];
