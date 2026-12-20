@@ -38,7 +38,7 @@ $('#homeStart').onclick = () => { showView('mapping'); if (!session.rows.length)
 function showView(name) {
   $$('#topnav button').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
-  $('#appBody').classList.toggle('on-home', name === 'home');
+  $('#appBody').classList.toggle('no-sidebar', name !== 'mapping');
   // Lazy-load each view's data the first time it is opened.
   if (name === 'mapping' && !session.rows.length) run();
   if (name === 'enums' && !enumData) loadEnums();
@@ -134,12 +134,12 @@ function renderSidebarEndpoints(catalog, endpoint, _u) {
   const eps = (catalog.endpoints || []).filter(e => e.response_fields && e.response_fields.length);
   $('#endpointList').innerHTML = eps.map(e => {
     const active = e.path === endpoint.path && e.method === endpoint.method;
-    return `<button class="side-item sub ${active ? 'active' : ''}">${esc(e.method)} ${esc(e.path)}</button>`;
-  }).join('') + (endpoint ? `<div class="side-note">${(endpoint.response_fields || []).length} response fields</div>` : '');
+    return `<div class="side-item sub readonly ${active ? 'active' : ''}">${esc(e.method)} ${esc(e.path)}${active ? '<span class="ep-current">mapping</span>' : ''}</div>`;
+  }).join('') + (endpoint ? `<div class="side-note">${(endpoint.response_fields || []).length} response fields in the mapped endpoint</div>` : '');
   const unsupported = (catalog.unsupported_constructs || catalog.unsupported || []).length;
   $('#schemaList').innerHTML = unsupported
-    ? `<div class="side-note warn">! Unsupported construct <span style="float:right;color:var(--muted)">${unsupported}</span></div>`
-    : '<div class="side-note">No unsupported constructs</div>';
+    ? `<div class="side-note warn">! ${unsupported} construct discovery can't model yet — shown, never dropped.</div>`
+    : '<div class="side-note">No unsupported constructs.</div>';
 }
 
 // =================== MAPPING TABLE ===================
