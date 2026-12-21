@@ -627,7 +627,7 @@ function cvRenderRules() {
   const reviewed = cvState.rules.filter(r => r.reviewed).length;
   $('#cvReviewLabel').textContent = `${reviewed} of ${cvState.rules.length} reviewed · review rules before exporting`;
 }
-function cvInvalidate() { cvResult = null; $('#cvDownload').disabled = true; $('#cvExport').disabled = true; $('#cvOutput').value = ''; cvSyncGutters(); $('#cvOutFoot').textContent = 'Validate the conversion to enable exports.'; }
+function cvInvalidate() { cvResult = null; $('#cvDownload').disabled = true; $('#cvExport').disabled = true; $('#cvOutput').value = ''; paintEditor('cvOutput'); $('#cvOutFoot').textContent = 'Inputs changed — run preview again to update the output.'; }
 // Always build the payload from the LIVE editors, not a stale snapshot, so edits
 // to the source/target JSON are reflected in preview, download, and export.
 function cvPayload() {
