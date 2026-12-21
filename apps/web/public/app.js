@@ -628,20 +628,27 @@ function cvRenderRules() {
   $('#cvReviewLabel').textContent = `${reviewed} of ${cvState.rules.length} reviewed · review rules before exporting`;
 }
 function cvInvalidate() { cvResult = null; $('#cvDownload').disabled = true; $('#cvExport').disabled = true; $('#cvOutput').value = ''; cvSyncGutters(); $('#cvOutFoot').textContent = 'Validate the conversion to enable exports.'; }
-function cvPayload() { return { records: cvState.records, target: cvState.target, rules: cvState.rules.map(({ source, target, operation, required, reviewed }) => ({ source, target, operation, required, reviewed })) }; }
+// Always build the payload from the LIVE editors, not a stale snapshot, so edits
+// to the source/target JSON are reflected in preview, download, and export.
+function cvPayload() {
+  const { records, target } = cvParse();
+  return { records, target, rules: cvState.rules.map(({ source, target, operation, required, reviewed }) => ({ source, target, operation, required, reviewed })) };
+}
 async function cvRun() {
   if (!cvState) { cvNotice('Suggest mappings first.'); return; }
+  let payload;
+  try { payload = cvPayload(); } catch (err) { cvNotice(err.message); return; }
   try {
-    const res = await api('POST', '/workbench/conversion/preview', cvPayload());
+    const res = await api('POST', '/workbench/conversion/preview', payload);
     cvResult = res;
-    $('#cvOutput').value = JSON.stringify(res.output, null, 2); cvSyncGutters();
+    $('#cvOutput').value = JSON.stringify(res.output, null, 2); paintEditor('cvOutput');
     $('#cvDownload').disabled = !!res.invalid; $('#cvExport').disabled = !!res.invalid;
     $('#cvOutFoot').textContent = res.invalid ? `${res.invalid} record(s) failed — fix before exporting` : `${res.valid} of ${res.rows.length} records passed`;
   } catch (err) { cvNotice(err.message); }
 }
 $('#cvDownload').onclick = () => { if (cvResult && !cvResult.invalid) downloadFile('converted.json', JSON.stringify(cvResult.output, null, 2), 'application/json'); };
 $('#cvExport').onclick = async () => { try { const r = await api('POST', '/workbench/conversion/export', cvPayload()); downloadFile('adapter.py', r.code, 'text/x-python'); } catch (err) { cvNotice(err.message); } };
-$('#cvSave').onclick = () => { if (cvState) downloadFile('crosswalk-mapping.json', JSON.stringify({ version: 1, target: cvState.target, rules: cvPayload().rules }, null, 2), 'application/json'); };
+$('#cvSave').onclick = () => { if (!cvState) return; try { const { target } = cvParse(); downloadFile('crosswalk-mapping.json', JSON.stringify({ version: 1, target, rules: cvPayload().rules }, null, 2), 'application/json'); } catch (err) { cvNotice(err.message); } };
 $('#cvOpen').onclick = () => $('#cvProjectFile').click();
 $('#cvProjectFile').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const saved = JSON.parse(await f.text()); if (saved.target) { $('#cvTarget').value = JSON.stringify(saved.target, null, 2); cvSyncGutters(); } } catch {} e.target.value = ''; };
 function cvNotice(msg) { $('#cvOutFoot').textContent = msg; }
