@@ -644,7 +644,13 @@ async function cvRun() {
     $('#cvOutput').value = JSON.stringify(res.output, null, 2); paintEditor('cvOutput');
     $('#cvDownload').disabled = !!res.invalid; $('#cvExport').disabled = !!res.invalid;
     $('#cvOutFoot').textContent = res.invalid ? `${res.invalid} record(s) failed — fix before exporting` : `${res.valid} of ${res.rows.length} records passed`;
-  } catch (err) { cvNotice(err.message); }
+  } catch (err) {
+    // A changed target shape makes the old rules invalid; point the user at Suggest.
+    const msg = /target field|map at least|existing source/i.test(err.message)
+      ? 'Inputs changed shape — click "Suggest mappings" to rebuild the rules.'
+      : err.message;
+    cvNotice(msg);
+  }
 }
 $('#cvDownload').onclick = () => { if (cvResult && !cvResult.invalid) downloadFile('converted.json', JSON.stringify(cvResult.output, null, 2), 'application/json'); };
 $('#cvExport').onclick = async () => { try { const r = await api('POST', '/workbench/conversion/export', cvPayload()); downloadFile('adapter.py', r.code, 'text/x-python'); } catch (err) { cvNotice(err.message); } };
