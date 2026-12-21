@@ -581,6 +581,7 @@ function cvSyncGutters() { ['cvSource', 'cvTarget', 'cvOutput'].forEach(paintEdi
     if (gut) gut.scrollTop = ta.scrollTop;
   });
   if (id !== 'cvOutput') ta.addEventListener('input', () => { paintEditor(id); cvInvalidate(); });
+  ta.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); cvRun(); } });
 });
 
 $('#cvExample').onclick = () => { $('#cvSource').value = JSON.stringify(CV_EX_RECORDS, null, 2); $('#cvTarget').value = JSON.stringify(CV_EX_TARGET, null, 2); cvSyncGutters(); cvSuggest(); };
